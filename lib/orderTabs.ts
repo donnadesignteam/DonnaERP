@@ -106,7 +106,22 @@ export function daysRemaining(dateStr: string): number | null {
 // ‼️ ใช้ร่วมกัน: หมวดออเดอร์ (computeSortOrder) กับตารางรายการใต้ปฏิทินงานติดตั้ง
 //    กติกา: ใบที่ติ๊ก "งานเสร็จ" แล้วไปอยู่ท้ายสุด · ที่เหลือเรียงตามวันต้องส่ง · ใบที่ไม่มีวันไปอยู่ท้าย
 //    (ลำดับของใบที่เทียบกันไม่ได้ = คงลำดับเดิมที่โหลดมา — Array.sort ของ JS เป็น stable sort)
-export type DaysSortRow = { is_urgent?: boolean | null; is_dropoff?: boolean | null; shipping_datetime?: string | null }
+export type DaysSortRow = { is_urgent?: boolean | null; is_dropoff?: boolean | null; shipping_datetime?: string | null; items?: ColorRow['items'] }
+
+// ── รหัสสีผ้าของออเดอร์ (ใช้รหัสสีรายการแรกที่มี) — เรียงตัวอักษรก่อนแล้วตามเลข: HB25 < S01 < S05 < S12 ──
+// ‼️ user ขอ 25พ.ย.69: วันที่ต้องส่งวันเดียวกัน → เรียงตามรหัสสีต่อ · ไม่มีรหัสสี = ท้ายกลุ่ม
+export type ColorRow = { items?: { color_code?: string | null }[] | null }
+export const colorKey = (r: ColorRow): string =>
+  ((r.items ?? []).map(i => (i?.color_code ?? '').trim()).find(c => c) ?? '').toUpperCase()
+export function cmpColor(a: ColorRow, b: ColorRow, dir: 'asc' | 'desc' = 'asc'): number {
+  const ka = colorKey(a), kb = colorKey(b)
+  if (!ka && !kb) return 0
+  if (!ka) return 1
+  if (!kb) return -1
+  const c = ka.localeCompare(kb, 'en', { numeric: true })
+  return dir === 'asc' ? c : -c
+}
+const sameDay = (x: number, y: number) => new Date(x).toDateString() === new Date(y).toDateString()
 
 export function parseSortDate(s: string | null | undefined): Date | null {
   if (!s || s === '-') return null
@@ -132,13 +147,14 @@ export function cmpDaysSort(a: DaysSortRow, b: DaysSortRow, sort: 'asc' | 'desc'
   if (!da && !db) return 0
   if (!da) return 1
   if (!db) return -1
+  if (da.getTime() === db.getTime()) return cmpColor(a, b)
   return sort === 'asc' ? da.getTime() - db.getTime() : db.getTime() - da.getTime()
 }
 
 // ── ลำดับของตารางงานนอก/งานติดตั้ง (ชั้นที่ 2 ต่อจาก cmpDaysSort) ──
 // เรียงตามคอลัมน์ "วันผลิตที่เหลือ" = วันกำหนด/วันนัด น้อย→มาก · งานเสร็จแล้ว (is_urgent) ไปล่างสุดเสมอ
 // ‼️ ใช้ร่วมกัน: หมวดออเดอร์ (displayedOut) กับตารางรายการใต้ปฏิทินงานติดตั้ง
-export type DeadlineSortRow = { is_urgent?: boolean | null; deadline?: string | null }
+export type DeadlineSortRow = { is_urgent?: boolean | null; deadline?: string | null; items?: ColorRow['items'] }
 
 export function cmpDeadlineSort(a: DeadlineSortRow, b: DeadlineSortRow, dir: 'asc' | 'desc'): number {
   if (dir === 'asc' && !!a.is_urgent !== !!b.is_urgent) return a.is_urgent ? 1 : -1
@@ -147,6 +163,7 @@ export function cmpDeadlineSort(a: DeadlineSortRow, b: DeadlineSortRow, dir: 'as
   if (da === null && db === null) return 0
   if (da === null) return dir === 'asc' ? 1 : -1      // ไม่มีวันกำหนด = ท้ายกลุ่ม
   if (db === null) return dir === 'asc' ? -1 : 1
+  if (sameDay(da, db)) return cmpColor(a, b)
   return dir === 'asc' ? da - db : db - da
 }
 

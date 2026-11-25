@@ -17,7 +17,7 @@ import { installSerial, formatSerial, matchSerial } from '@/lib/serialNo'
 import { buildCustomerBook } from '@/lib/customerBook'
 import CustomerPickStep from '@/components/CustomerPickStep'
 import { TECH_OPTIONS } from '@/lib/techs'
-import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, type QuickTab } from '@/lib/orderTabs'
+import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, type QuickTab } from '@/lib/orderTabs'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { effShipping } from '@/lib/shipping'
 import { thaiTrackStatus } from '@/lib/trackExtract'
@@ -528,7 +528,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [shippingDateFrom, setShippingDateFrom] = useState('')
   const [shippingDateTo, setShippingDateTo] = useState('')
   const [month, setMonth] = useState('all')   // เดือนของวันที่รับออเดอร์: 'all' | 'YYYY-MM' | 'none'
-  const [openFilter, setOpenFilter] = useState<'platform' | 'courier' | 'status' | 'admin' | 'tech' | 'shipping' | 'urgent' | 'install' | 'days' | 'updated' | 'out-days' | 'out-deadline' | 'out-platform' | 'out-payment' | 'out-assigned' | 'out-admin' | 'out-status' | 'out-done' | 'out-installed' | 'out-updated' | 'out-created' | 'pay-date' | 'ship-date' | null>(null)
+  const [openFilter, setOpenFilter] = useState<'platform' | 'courier' | 'status' | 'admin' | 'tech' | 'shipping' | 'urgent' | 'install' | 'days' | 'updated' | 'out-days' | 'out-deadline' | 'out-platform' | 'out-payment' | 'out-assigned' | 'out-admin' | 'out-status' | 'out-done' | 'out-installed' | 'out-updated' | 'out-created' | 'pay-date' | 'ship-date' | 'items' | 'out-items' | null>(null)
   const [daysSort, setDaysSort] = useState<'asc' | 'desc' | null>('asc')
   const [sortOrder, setSortOrder] = useState<string[]>(cached?.sortOrder ?? [])
   const [updatedSort, setUpdatedSort] = useState<'asc' | 'desc' | null>(null)
@@ -537,6 +537,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   // เรียงตามวันที่ต้องส่ง (deadline) — แท็บงานแพลตฟอร์ม
   const [shipDateSort, setShipDateSort] = useState<'asc' | 'desc' | null>(null)
   const [outDaysSort, setOutDaysSort] = useState<'asc' | 'desc' | null>('asc')
+  // เรียงตามรหัสสีผ้า (ปุ่มหัวคอลัมน์ "รายการ") — ไม่สนวันที่ต้องส่ง ทับการเรียงอื่นทั้งหมด
+  const [colorSort, setColorSort] = useState<'asc' | 'desc' | null>(null)
   const [outUpdatedSort, setOutUpdatedSort] = useState<'asc' | 'desc' | null>(null)
   const [outDeadlineFrom, setOutDeadlineFrom] = useState('')
   const [outDeadlineTo, setOutDeadlineTo] = useState('')
@@ -1975,7 +1977,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     return matchMonth && matchSearch && matchStatus && matchPlatform && matchCourier && matchAdmin && matchTech && matchUrgent && matchInstall && matchShipping && matchQuick && matchIncomplete && matchUnprinted && matchPrintedPending && matchDropoffPending && matchStatusStale && matchFromCalendar
   })
 
-  if (shipDateSort) {
+  if (colorSort) {
+    displayedFrozen.sort((a, b) => cmpColor(a, b, colorSort))
+  } else if (shipDateSort) {
     displayedFrozen.sort((a, b) => cmpDeadline(a, b, shipDateSort))
   } else if (createdSort) {
     displayedFrozen.sort((a, b) => cmpCreated(a, b, createdSort))
@@ -2016,7 +2020,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       if (outDeadlineTo && d > new Date(outDeadlineTo + 'T23:59:59')) return false
       return true
     })
-    if (createdSort) {
+    if (colorSort) {
+      rs = [...rs].sort((a, b) => cmpColor(a, b, colorSort))
+    } else if (createdSort) {
       rs = [...rs].sort((a, b) => cmpCreated(a, b, createdSort))
     } else if (outUpdatedSort) {
       rs = [...rs].sort((a, b) => {
@@ -2044,7 +2050,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       if (allDeadlineTo && d > new Date(allDeadlineTo + 'T23:59:59')) return false
       return true
     })
-    if (createdSort) {
+    if (colorSort) {
+      rs = [...rs].sort((a, b) => cmpColor(a, b, colorSort))
+    } else if (createdSort) {
       rs = [...rs].sort((a, b) => cmpCreated(a, b, createdSort))
     } else if (allUpdatedSort) {
       rs = [...rs].sort((a, b) => {
@@ -2068,6 +2076,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         if (da === null && db === null) return 0
         if (da === null) return 1
         if (db === null) return -1
+        if (new Date(da).toDateString() === new Date(db).toDateString()) return cmpColor(a, b)   // ส่งวันเดียวกัน → เรียงรหัสสี
         return allDaysSort === 'asc' ? da - db : db - da
       })
     }
@@ -3062,7 +3071,7 @@ ${body}
           if (openFilter === 'out-days') return (
             <div className="ow-drop" style={{ ...dropStyle, minWidth: 140 }}>
               {([['น้อยไปมาก', 'asc'], ['มากไปน้อย', 'desc']] as [string, 'asc'|'desc'][]).map(([label, val]) => (
-                <div key={label} onClick={() => { setOutDaysSort(val); setOutUpdatedSort(null); setCreatedSort(null); setOpenFilter(null); setOutFilterPos(null) }}
+                <div key={label} onClick={() => { setColorSort(null); setOutDaysSort(val); setOutUpdatedSort(null); setCreatedSort(null); setOpenFilter(null); setOutFilterPos(null) }}
                   style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: outDaysSort === val ? 600 : 400, color: outDaysSort === val ? 'var(--blue)' : 'var(--ink)', background: outDaysSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                   {label}
                 </div>
@@ -3072,6 +3081,16 @@ ${body}
                 style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: outDoneFilter === true ? 600 : 400, color: outDoneFilter === true ? '#6F8F6A' : 'var(--ink)', background: outDoneFilter === true ? 'rgba(34,197,94,0.08)' : 'transparent', borderTop: '1px solid var(--border)' }}>
                 งานเสร็จ {outDoneFilter === true && '✓'}
               </div>
+            </div>
+          )
+          if (openFilter === 'out-items') return (
+            <div className="ow-drop" style={{ ...dropStyle, minWidth: 190 }}>
+              {([['สีผ้า A→Z', 'asc'], ['สีผ้า Z→A', 'desc'], ['เรียงตามวันที่', null]] as [string, 'asc'|'desc'|null][]).map(([label, val]) => (
+                        <div key={label} onClick={() => { setColorSort(val); setOpenFilter(null); setOutFilterPos(null) }}
+                          style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: colorSort === val ? 600 : 400, color: colorSort === val ? 'var(--blue)' : 'var(--ink)', background: colorSort === val ? 'rgba(196,126,58,0.08)' : 'transparent', borderTop: val === null ? '1px solid var(--border)' : undefined }}>
+                          {label}
+                        </div>
+                      ))}
             </div>
           )
           if (openFilter === 'out-deadline') return (
@@ -3163,7 +3182,7 @@ ${body}
           if (openFilter === 'out-created') return (
             <div className="ow-drop" style={{ ...dropStyle, minWidth: 170 }}>
               {([['ใหม่สุด → เก่าสุด', 'desc'], ['เก่าสุด → ใหม่สุด', 'asc'], ['ไม่เรียง', null]] as [string, 'asc'|'desc'|null][]).map(([label, val]) => (
-                <div key={label} onClick={() => { setCreatedSort(val); setShipDateSort(null); setOpenFilter(null); setOutFilterPos(null) }}
+                <div key={label} onClick={() => { setColorSort(null); setCreatedSort(val); setShipDateSort(null); setOpenFilter(null); setOutFilterPos(null) }}
                   style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: createdSort === val ? 600 : 400, color: createdSort === val ? 'var(--blue)' : 'var(--ink)', background: createdSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                   {label}
                 </div>
@@ -3246,7 +3265,12 @@ ${body}
                 </th>
                 )}
                 {showCol('items') && (
-                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>รายการ</th>
+                <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  <button onClick={e => openOutFilter(e, 'out-items')} title="เรียงตามรหัสสีผ้า (ไม่สนวันที่ต้องส่ง)"
+                    style={{ border: 'none', background: 'transparent', fontSize: 12, fontWeight: 500, color: colorSort ? 'var(--blue)' : 'var(--ink-3)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 3 }}>
+                    รายการ <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
+                  </button>
+                </th>
                 )}
                 {showCol('total') && (
                 <th style={{ textAlign: 'right', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ยอดทั้งหมด</th>
@@ -3770,7 +3794,7 @@ ${body}
                   {openAllFilter === 'days' && (
                     <div className="ow-drop" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)', zIndex: 200, padding: '6px 0', minWidth: 140 }}>
                       {([['น้อยไปมาก', 'asc'], ['มากไปน้อย', 'desc']] as [string, 'asc'|'desc'][]).map(([label, val]) => (
-                        <div key={val} onClick={() => { setAllDaysSort(val); setAllUpdatedSort(null); setCreatedSort(null); setOpenAllFilter(null) }}
+                        <div key={val} onClick={() => { setColorSort(null); setAllDaysSort(val); setAllUpdatedSort(null); setCreatedSort(null); setOpenAllFilter(null) }}
                           style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: allDaysSort === val ? 600 : 400, color: allDaysSort === val ? 'var(--blue)' : 'var(--ink)', background: allDaysSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                           {label}
                         </div>
@@ -4089,7 +4113,7 @@ ${body}
                   {openFilter === 'days' && (
                     <div className="ow-drop" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)', zIndex: 200, padding: '6px 0', minWidth: 140 }}>
                       {([['น้อยไปมาก', 'asc'], ['มากไปน้อย', 'desc']] as [string, 'asc' | 'desc'][]).map(([label, val]) => (
-                        <div key={label} onClick={() => { setSortOrder(computeSortOrder(rows, val)); setDaysSort(val); setUpdatedSort(null); setCreatedSort(null); setShipDateSort(null); setOpenFilter(null) }}
+                        <div key={label} onClick={() => { setColorSort(null); setSortOrder(computeSortOrder(rows, val)); setDaysSort(val); setUpdatedSort(null); setCreatedSort(null); setShipDateSort(null); setOpenFilter(null) }}
                           style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: daysSort === val ? 600 : 400, color: daysSort === val ? 'var(--blue)' : 'var(--ink)', background: daysSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                           {label}
                         </div>
@@ -4142,7 +4166,22 @@ ${body}
                 <th style={{ textAlign: 'right', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ราคาสุทธิ</th>
                 )}
                 {showCol('items') && (
-                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>รายการ</th>
+                <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap', position: 'relative' }}>
+                  <button onClick={() => setOpenFilter(openFilter === 'items' ? null : 'items')} title="เรียงตามรหัสสีผ้า (ไม่สนวันที่ต้องส่ง)"
+                    style={{ border: 'none', background: 'transparent', fontSize: 12, fontWeight: 500, color: colorSort ? 'var(--blue)' : 'var(--ink-3)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 3 }}>
+                    รายการ <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
+                  </button>
+                  {openFilter === 'items' && (
+                    <div className="ow-drop" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)', zIndex: 200, minWidth: 190, padding: '6px 0' }}>
+                      {([['สีผ้า A→Z', 'asc'], ['สีผ้า Z→A', 'desc'], ['เรียงตามวันที่', null]] as [string, 'asc'|'desc'|null][]).map(([label, val]) => (
+                        <div key={label} onClick={() => { setColorSort(val); setOpenFilter(null) }}
+                          style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: colorSort === val ? 600 : 400, color: colorSort === val ? 'var(--blue)' : 'var(--ink)', background: colorSort === val ? 'rgba(196,126,58,0.08)' : 'transparent', borderTop: val === null ? '1px solid var(--border)' : undefined }}>
+                          {label}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </th>
                 )}
                 {showCol('platform') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap', position: 'relative' }}>
@@ -4190,7 +4229,7 @@ ${body}
                   {openFilter === 'pay-date' && (
                     <div className="ow-drop" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)', zIndex: 200, padding: '6px 0', minWidth: 170 }}>
                       {([['ใหม่สุด → เก่าสุด', 'desc'], ['เก่าสุด → ใหม่สุด', 'asc'], ['ไม่เรียง', null]] as [string, 'asc'|'desc'|null][]).map(([label, val]) => (
-                        <div key={label} onClick={() => { setCreatedSort(val); setShipDateSort(null); setOpenFilter(null) }}
+                        <div key={label} onClick={() => { setColorSort(null); setCreatedSort(val); setShipDateSort(null); setOpenFilter(null) }}
                           style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: createdSort === val ? 600 : 400, color: createdSort === val ? 'var(--blue)' : 'var(--ink)', background: createdSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                           {label}
                         </div>
@@ -4208,7 +4247,7 @@ ${body}
                   {openFilter === 'ship-date' && (
                     <div className="ow-drop" style={{ position: 'absolute', top: '100%', left: 0, background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 8, boxShadow: 'var(--shadow-md)', zIndex: 200, padding: '6px 0', minWidth: 170 }}>
                       {([['ใหม่สุด → เก่าสุด', 'desc'], ['เก่าสุด → ใหม่สุด', 'asc'], ['ไม่เรียง', null]] as [string, 'asc'|'desc'|null][]).map(([label, val]) => (
-                        <div key={label} onClick={() => { setShipDateSort(val); setCreatedSort(null); setOpenFilter(null) }}
+                        <div key={label} onClick={() => { setColorSort(null); setShipDateSort(val); setCreatedSort(null); setOpenFilter(null) }}
                           style={{ padding: '7px 14px', cursor: 'pointer', fontSize: 12, fontWeight: shipDateSort === val ? 600 : 400, color: shipDateSort === val ? 'var(--blue)' : 'var(--ink)', background: shipDateSort === val ? 'rgba(196,126,58,0.08)' : 'transparent' }}>
                           {label}
                         </div>
