@@ -9,6 +9,8 @@ import { fetchAllRows } from '@/lib/fetchAll'
 import { fetchStaffOne, hasVacationRight, type Staff } from '@/lib/staffDb'
 import { rangeDays } from '@/lib/leave'
 import MyActivity from '@/components/MyActivity'
+import MyFaultClaims from '@/components/MyFaultClaims'
+import { readStaffSession } from '@/lib/staffSession'
 
 type Leave = { filed: string | null; date: string | null; end: string | null; time: string | null; type: string | null; reason: string | null; status: string | null; supervisor: string | null }
 type Scan = { order_number: string; customer_name: string | null; status: string | null; stages: string[]; last: string | null }
@@ -203,6 +205,9 @@ export default function StaffDetailPage() {
   const [saving, setSaving] = useState(false)
   const [printYear, setPrintYear] = useState<string>('all')   // ช่วงข้อมูลของใบสรุปวันขาด-ลา-มาสาย
   const [monthFilter, setMonthFilter] = useState<string>('all') // filter เดือนของออเดอร์แอดมิน ('all' | 'YYYY-MM')
+  const [viewer, setViewer] = useState('')   // รหัสพนักงานที่ล็อกอินอยู่ — ตรงกับหน้านี้ = กดยื่นอุทธรณ์งานที่ทำผิดได้
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { const ss = readStaffSession(); setViewer(ss ? ss.code.toUpperCase() : '') }, [])
 
   const loadAll = useCallback(async () => {
     setLoading(true); setError('')
@@ -615,6 +620,12 @@ export default function StaffDetailPage() {
                 </table>
               </div>
             </>
+          )}
+
+          {/* งานที่ทำผิด + ยื่นอุทธรณ์ (เฉพาะเจ้าของหน้า) */}
+          {emp && (
+            <MyFaultClaims names={[emp.nickname, emp.name].map(v => (v ?? '').trim()).filter(Boolean)}
+              by={emp.nickname || emp.name || code} canAppeal={!!viewer && viewer === code.toUpperCase()} />
           )}
 
           {/* ประวัติการแก้ไขของคนนี้เท่านั้น (กรองด้วย actor_code — ดู lib/adminActor.ts) */}
