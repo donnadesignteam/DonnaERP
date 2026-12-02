@@ -9,10 +9,10 @@
 export const STAFF_COOKIE = 'donna_staff'
 
 // ‼️ หมวด "พนักงาน" (/staff) และ "วิเคราะห์ข้อมูล" (/analytics) เห็นได้เฉพาะ 3 คนนี้ (user สั่ง 19ก.ย.69)
-//    ยุน DN001 · พี่สู้คนเท่ DN002 · น็อต DN015 — คนอื่นทั้งหมด รวมถึงล็อกอินรหัสรวมของร้าน (แอดมิน) เข้าไม่ได้
+//    ยุน DN001 · พี่สู้คนเท่ DN002 · น็อต DN015 · เก๋ DN026 — คนอื่นทั้งหมด รวมถึงล็อกอินรหัสรวมของร้าน (แอดมิน) เข้าไม่ได้
 //    ข้อยกเว้น: พนักงานเปิดหน้าข้อมูลของตัวเองได้ (/staff/<รหัสตัวเอง> — ปุ่มในหน้าตั้งค่า)
 //    กันที่ proxy.ts (ฝั่งเซิร์ฟเวอร์ ตรวจลายเซ็นคุกกี้) + ซ่อนเมนูใน Sidebar
-export const MANAGER_CODES = ['DN001', 'DN002', 'DN015']
+export const MANAGER_CODES = ['DN001', 'DN002', 'DN015', 'DN026']
 export const MANAGER_PATHS = ['/staff', '/analytics']
 export const isManagerPath = (pathname: string) => MANAGER_PATHS.some(p => pathname === p || pathname.startsWith(p + '/'))
 

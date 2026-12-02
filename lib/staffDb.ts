@@ -63,6 +63,16 @@ export type NewStaff = {
   position: string; division: string; start_date: string
 }
 
+// รหัสใหม่ต้องเลื่อนเลขต่อไปเรื่อยๆ ห้ามวนกลับมาใช้รหัสของคนที่ลบ/ลาออกแล้ว
+// คืน { next: รหัสถัดไป DN0xx, used: รหัสทั้งหมดที่เคยมี (รวมคนที่ลบแล้ว) }
+export async function staffCodeInfo(): Promise<{ next: string; used: Set<string> }> {
+  const { data, error } = await supabase.from('staff').select('code')
+  if (error) throw error
+  const used = new Set((data || []).map(r => String(r.code).toUpperCase()))
+  const max = Math.max(0, ...[...used].map(c => c.match(/^DN(\d+)$/)?.[1]).filter(Boolean).map(Number))
+  return { next: 'DN' + String(max + 1).padStart(3, '0'), used }
+}
+
 export async function createStaff(s: NewStaff): Promise<void> {
   const { error } = await supabase.from('staff').insert({
     code: s.code.trim().toUpperCase(),

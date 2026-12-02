@@ -3,7 +3,7 @@
 import NotifyBell from '@/components/NotifyBell'
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { fetchStaffList, hasVacationRight, createStaff, setStaffActive, type Staff, type NewStaff } from '@/lib/staffDb'
+import { fetchStaffList, hasVacationRight, createStaff, setStaffActive, staffCodeInfo, type Staff, type NewStaff } from '@/lib/staffDb'
 import StaffTabs from '@/components/StaffTabs'
 import { isManagerLogin } from '@/lib/adminActor'
 import { useConfirm } from '@/components/ConfirmDialog'
@@ -72,6 +72,14 @@ export default function StaffPage() {
     if (!code) { setMsg('ต้องใส่รหัสพนักงาน เช่น DN038'); return }
     if (staff.some((s) => s.code === code)) { setMsg(`มีรหัส ${code} อยู่แล้ว`); return }
     setSaving(true); setMsg('')
+    // ห้ามใช้รหัสซ้ำ รวมถึงรหัสของคนที่ลบ/ลาออกไปแล้ว และรหัส DN ต้องมากกว่าเลขล่าสุด
+    try {
+      const { next, used } = await staffCodeInfo()
+      const n = code.match(/^DN(\d+)$/)?.[1]
+      if (used.has(code) || (n && Number(n) < Number(next.slice(2)))) {
+        setMsg(`รหัส ${code} เคยใช้แล้ว ห้ามใช้ซ้ำ — รหัสถัดไปคือ ${next}`); setSaving(false); return
+      }
+    } catch { /* เช็คไม่ได้ก็ให้ฐานข้อมูลกันซ้ำเอง */ }
     try {
       await createStaff({ ...form, code })
       setAddOpen(false); setForm(EMPTY_NEW)
@@ -124,7 +132,7 @@ export default function StaffPage() {
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <NotifyBell />
           {owner && (
-            <button onClick={() => { setMsg(''); setAddOpen(true) }}
+            <button onClick={() => { setMsg(''); setAddOpen(true); staffCodeInfo().then(({ next }) => setForm(f => f.code ? f : { ...f, code: next })).catch(() => {}) }}
               style={{ background: 'var(--blue)', color: '#fff', border: 'none', borderRadius: 12, padding: '10px 22px', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
               + เพิ่มพนักงาน
             </button>
