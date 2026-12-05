@@ -8,9 +8,10 @@ import NotifyBell from '@/components/NotifyBell'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { fmtMeters, round2 } from '@/lib/fabricUsage'
 import StaffTabs from '@/components/StaffTabs'
+import { todayYmd, ymLocal } from '@/lib/thaiDate'
 
 type CutScan = {
   id: number
@@ -52,13 +53,14 @@ function Bar({ label, value, max, valueText, sub }: { label: string; value: numb
   )
 }
 
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const thisMonth = () => todayYmd().slice(0, 7)
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('th-TH', { day: '2-digit', month: 'short' })
 
 export default function CuttingPage() {
-  const cached = getPageCache<CutScan[]>('staff:cutting')
+  const cached = peekPageCache<CutScan[]>('staff:cutting')
   const [rows, setRows] = useState<CutScan[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<CutScan[]>(cached ? null : 'staff:cutting', c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [month, setMonth] = useState(thisMonth())
 
@@ -83,13 +85,13 @@ export default function CuttingPage() {
 
   const months = useMemo(() => {
     const s = new Set<string>()
-    rows.forEach(r => r.scanned_at && s.add(r.scanned_at.slice(0, 7)))
+    rows.forEach(r => r.scanned_at && s.add(ymLocal(r.scanned_at)))
     s.add(thisMonth())
     return [...s].sort().reverse()
   }, [rows])
 
   const view = useMemo(() => {
-    const inRange = rows.filter(r => !month || (r.scanned_at || '').startsWith(month))
+    const inRange = rows.filter(r => !month || (!!r.scanned_at && ymLocal(r.scanned_at) === month))
     const total = round2(inRange.reduce((s, r) => s + (r.meters ?? 0), 0))
     const orders = new Set(inRange.filter(r => (r.meters ?? 0) > 0).map(r => r.order_number)).size
 

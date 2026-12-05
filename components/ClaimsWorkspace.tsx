@@ -16,13 +16,12 @@ import CreamSelect from '@/components/CreamSelect'
 import { PlatformIcon, CourierIcon } from '@/components/BrandMark'
 import { usePrintColumns, PrintColumnPicker, PrintScopePicker, printTableHtml, type PrintCol } from '@/components/PrintColumnPicker'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { recordAction } from '@/lib/history'
 import { opUpdate, opInsert, opDelete } from '@/lib/historyOps'
 import { tUpdate, prevOf } from '@/lib/trackedDb'
 import { itemBlockLines, railSplit, railLayers, railKind, railIssues, normalizeRailColor } from '@/lib/itemFormat'
 import { NO_FAULT, FAULT_BY_TECHS, splitFaultBy, joinFaultBy } from '@/lib/claimFault'
-import QRCode from 'qrcode'
 import { takeSerialNumber } from '@/lib/serialCounter'
 import { railLink } from '@/lib/rail'
 import { TECH_OPTIONS } from '@/lib/techs'
@@ -36,6 +35,7 @@ import { backdropClose } from '@/lib/backdrop'
 import { daysRemaining, PROD_STATUS_COLOR } from '@/lib/orderTabs'
 import { ymdToDmy } from '@/lib/orderPrint'
 import { changedOnly } from '@/lib/changedOnly'
+import { qrDataUrl } from '@/lib/qr'
 
 type Item = {
   type: string; floors: number | null; rail_head: string; hook_type?: string; fabric_type: string
@@ -254,11 +254,12 @@ function SearchSelect({ value, groups, onPick, placeholder = '—', multi = fals
 
 export default function ClaimsWorkspace() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<Claim[]>('claims')
+  const cached = peekPageCache<Claim[]>('claims')
   const [rows, setRows] = useState<Claim[]>(cached ?? [])
   // แถวไม่เด้งออกจากแท็บตอนเปลี่ยนสถานะ/ติ๊กจัดส่ง — กรองด้วย stable() แสดงผลด้วย live() (ดู lib/useStableView.ts)
   const { snapshot, stable, live } = useStableView<Claim>(rows)
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Claim[]>(cached ? null : 'claims', c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [fetched, setFetched] = useState(false)   // load() รอบแรกเสร็จแล้วหรือยัง (แคชอย่างเดียวยังไม่นับ)
   const [error, setError] = useState('')
   // กล่องยืนยันของเว็บเอง (ไม่ใช้ window.confirm — ดูเหตุผลใน components/ConfirmDialog.tsx)
@@ -298,7 +299,8 @@ export default function ClaimsWorkspace() {
   const [printModal, setPrintModal] = useState(false)
   const [printMaxDays, setPrintMaxDays] = useState(3)
   const [printScope, setPrintScope] = useState<'tab' | 'days'>('tab')
-  const [shipModal, setShipModal] = useState<{ id: string; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)
+  // orig = เลขที่มีตอนเปิดกล่อง (แยกเลขที่ผู้ใช้ลบเอง กับเลขที่หน้าสแกนเพิ่มเข้ามาระหว่างเปิดค้าง)
+  const [shipModal, setShipModal] = useState<{ id: string; orig?: string[]; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)
   const [staffNames, setStaffNames] = useState<string[]>(ADMINS_FALLBACK)
   // วันเวลาที่สแกนเข้าแต่ละสถานะ (ใบเคลมไม่มีคอลัมน์ประวัติสถานะ — อ่านจากตารางสแกน production_scans
   // ที่ claim_scan_advance เขียนไว้ โดยใช้ order_number = 'claim:<id>') → { [claim id]: { [สถานะ]: เวลาแรกที่เข้าสถานะนั้น } }
@@ -310,7 +312,7 @@ export default function ClaimsWorkspace() {
         .order('claim_date', { ascending: false, nullsFirst: false })
         .order('created_at', { ascending: false })
         .order('id', { ascending: true }))
-    if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message} — รัน scripts/create_claims_table.sql ใน Supabase ก่อนนะคะ`)
+    if (err) { setError(`โหลดข้อมูลไม่ได้: ${err.message}`); setLoading(false); setFetched(true); return }   // โหลดพลาด = คงตารางเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง แล้วจำลงแคชด้วย)
     const claims = data
     setPageCache('claims', claims)
     setRows(claims)
@@ -375,7 +377,7 @@ export default function ClaimsWorkspace() {
     window.history.replaceState(null, '', window.location.pathname)
     setTab('all'); setMonth('all'); setSearch('')
     setFlashId(want)
-  }, [fetched, rows])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fetched, rows])
   useEffect(() => {
     if (!flashId) return
     const t0 = setTimeout(() => document.querySelector(`[data-claim-row="${flashId}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50)
@@ -709,9 +711,7 @@ export default function ClaimsWorkspace() {
     let qrs: string[] = []
     if (asForm) {
       const origin = window.location.origin
-      qrs = await Promise.all(toPrint.map(r =>
-        QRCode.toDataURL(`${origin}/scan?c=${r.id}`, { margin: 1, width: 240 }).catch(() => '')
-      ))
+      qrs = await Promise.all(toPrint.map(r => qrDataUrl(`${origin}/scan?c=${r.id}`)))
     }
 
     const body = asForm
@@ -832,7 +832,16 @@ ${body}
   const saveShipments = async () => {
     if (!shipModal) return
     const row = rows.find(r => r.id === shipModal.id)
-    const parcels: Shipment[] = shipModal.parcels.map(p => ({ no: p.no.trim(), carrier: p.carrier })).filter(p => p.no)
+    // ‼️ อ่านเลขล่าสุดจากฐานก่อน — หน้าสแกนอาจเพิ่มเลขระหว่างเปิดกล่องค้าง (เดิมทับหาย)
+    //    + ยกสถานะพัสดุที่เช็กไว้แล้วของเลขเดิมมาด้วย (เดิมเหลือแค่เลข+ขนส่ง สถานะ/ไทม์ไลน์หาย)
+    const { data: curRow, error: curErr } = await supabase.from('claims').select('shipments').eq('id', shipModal.id).maybeSingle()
+    if (curErr) { setError(`บันทึกเลขพัสดุไม่สำเร็จ: ${curErr.message}`); return }
+    type Saved = Shipment & Record<string, unknown>
+    const latest: Saved[] = Array.isArray(curRow?.shipments) ? curRow.shipments : (Array.isArray(row?.shipments) ? row!.shipments as Saved[] : [])
+    const typed = shipModal.parcels.map(p => ({ no: p.no.trim(), carrier: p.carrier })).filter(p => p.no)
+    const parcels: Saved[] = typed.map(p => { const old = latest.find(s => s?.no === p.no); return old ? { ...old, carrier: p.carrier } : p })
+    const removedHere = new Set((shipModal.orig ?? []).filter(no => !typed.some(p => p.no === no)))
+    for (const s of latest) if (s?.no && !removedHere.has(s.no) && !parcels.some(x => x.no === s.no)) parcels.push(s)
     const now = new Date().toISOString()
     const updates = {
       shipments: parcels.length ? parcels : null,
@@ -857,7 +866,7 @@ ${body}
 
   const openShipModal = (r: Claim) => {
     const existing = Array.isArray(r.shipments) ? r.shipments.map(s => ({ no: s.no, carrier: s.carrier, manual: true })) : []
-    setShipModal({ id: r.id, parcels: [...existing, { no: '', carrier: '', manual: false }] })
+    setShipModal({ id: r.id, orig: existing.map(s => s.no), parcels: [...existing, { no: '', carrier: '', manual: false }] })
   }
 
   // ── ตัวเลือกเดือน (ยึดวันที่แจ้งเคลม) ──
@@ -907,7 +916,8 @@ ${body}
       if (c.kind === 'pick') { const p = colPick[c.key]; return !p?.length || p.includes(String(v ?? '') || NONE) }
       if (c.kind === 'date') {
         const rg = colRange[c.key]; if (!rg?.from && !rg?.to) return true
-        const d = String(v ?? '').slice(0, 10); if (!d) return false
+        // ช่องวันที่ล้วน (YYYY-MM-DD) ใช้ตรงๆ · ช่องเวลา (แก้ไขล่าสุด) แปลงเป็นวันตามเวลาไทยก่อน (เดิมตัดจาก UTC ได้วันก่อนหน้าช่วงเที่ยงคืน–7 โมง)
+        const sv = String(v ?? ''); const d = sv.length > 10 ? ymdLocal(sv) : sv.slice(0, 10); if (!d) return false
         return (!rg.from || d >= rg.from) && (!rg.to || d <= rg.to)
       }
       if (c.kind === 'bool') { const b = colBool[c.key]; return b == null || !!v === b }

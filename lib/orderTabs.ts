@@ -111,17 +111,30 @@ export type DaysSortRow = { is_urgent?: boolean | null; is_dropoff?: boolean | n
 // ── รหัสสีผ้าของออเดอร์ (ใช้รหัสสีรายการแรกที่มี) — เรียงตัวอักษรก่อนแล้วตามเลข: HB25 < S01 < S05 < S12 ──
 // ‼️ user ขอ 25พ.ย.69: วันที่ต้องส่งวันเดียวกัน → เรียงตามรหัสสีต่อ · ไม่มีรหัสสี = ท้ายกลุ่ม
 export type ColorRow = { items?: { color_code?: string | null }[] | null }
-export const colorKey = (r: ColorRow): string =>
-  ((r.items ?? []).map(i => (i?.color_code ?? '').trim()).find(c => c) ?? '').toUpperCase()
+// ‼️ ถูกเรียกในตัวเทียบของ sort หลายหมื่นครั้งต่อการวาด → จำผลต่อแถว + ใช้ Collator ตัวเดียว (localeCompare แบบมี option ช้ามาก)
+const colorKeyCache = new WeakMap<object, string>()
+const collator = new Intl.Collator('en', { numeric: true })
+export const colorKey = (r: ColorRow): string => {
+  const items = r.items
+  if (!items || items.length === 0) return ''
+  let k = colorKeyCache.get(items)
+  if (k === undefined) {
+    k = ''
+    for (const i of items) { const c = (i?.color_code ?? '').trim(); if (c) { k = c.toUpperCase(); break } }
+    colorKeyCache.set(items, k)
+  }
+  return k
+}
 export function cmpColor(a: ColorRow, b: ColorRow, dir: 'asc' | 'desc' = 'asc'): number {
   const ka = colorKey(a), kb = colorKey(b)
   if (!ka && !kb) return 0
   if (!ka) return 1
   if (!kb) return -1
-  const c = ka.localeCompare(kb, 'en', { numeric: true })
+  const c = collator.compare(ka, kb)
   return dir === 'asc' ? c : -c
 }
-const sameDay = (x: number, y: number) => new Date(x).toDateString() === new Date(y).toDateString()
+const TZ_MS = new Date().getTimezoneOffset() * 60000   // ไทยไม่มี DST คำนวณครั้งเดียวพอ
+export const sameDay = (x: number, y: number) => Math.floor((x - TZ_MS) / 86400000) === Math.floor((y - TZ_MS) / 86400000)
 
 export function parseSortDate(s: string | null | undefined): Date | null {
   if (!s || s === '-') return null

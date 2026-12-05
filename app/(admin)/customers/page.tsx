@@ -7,7 +7,7 @@ import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { type RawItem } from '@/lib/itemFormat'
-import { deletePackingFile } from '@/lib/packingPhotos'
+import { deletePackingFile, removePackingPhotoUrl } from '@/lib/packingPhotos'
 import { thaiTrackStatus } from '@/lib/trackExtract'
 import { useConfirm } from '@/components/ConfirmDialog'
 // ‼️ แต่ละออเดอร์ใช้การ์ดชุดเดียวกับป๊อปอัปรายละเอียดออเดอร์ (หน้าภาพรวม) — แก้หน้าตาที่ components/OrderDetailModal.tsx ที่เดียว
@@ -145,13 +145,8 @@ function CustomerFolder() {
     if (!(await ask('ลบรูปนี้ออกจากออเดอร์?', { okText: 'ลบ', danger: true }))) return
     setDelPhoto(url)
     try {
-      await deletePackingFile(url)
-      const { data: row } = await supabase.from('order_entries').select('packing_photos').eq('id', orderId).single()
-      const cur = Array.isArray(row?.packing_photos) ? row.packing_photos : []
-      const next = cur.filter((u: string) => u !== url)
-      const { error } = await supabase.from('order_entries')
-        .update({ packing_photos: next, updated_at: new Date().toISOString() }).eq('id', orderId)
-      if (error) throw error
+      // เอาออกจากฐานก่อน พลาดแล้วไฟล์ยังอยู่ ไม่เหลือรูปเสียค้าง · ไม่อยู่ในใบนี้แล้ว = ไม่ลบไฟล์
+      if (await removePackingPhotoUrl(orderId, url)) await deletePackingFile(url)
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, packing_photos: (o.packing_photos || []).filter(u => u !== url) } : o))
       setView(null)
     } catch (e: any) {

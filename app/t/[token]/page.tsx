@@ -48,6 +48,19 @@ const fmtDay = (s: string | null) => {
   return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
 }
 
+// การ์ดหัวข้อ + ไอคอน (ประกาศนอกตัวหน้า — ไม่สร้างคอมโพเนนต์ใหม่ทุกครั้งที่วาด)
+function TkCard({ title, icon, children }: { title: string; icon: string; children: React.ReactNode }) {
+  return (
+    <div className="tk-card">
+      <div className="tk-card-h">
+        <svg width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={icon} /></svg>
+        <span>{title}</span>
+      </div>
+      {children}
+    </div>
+  )
+}
+
 export default async function TrackPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params
   const id = await resolveTrackToken(token)
@@ -90,16 +103,6 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
   // ป้ายสถานะบนแถบหัว = ชื่อขั้นที่ลูกค้าเห็น (ไม่ใช่สถานะภายในร้าน เช่น รีดแล้ว → ตรวจสอบและรีด)
   const statusLabel = cancelled ? 'ยกเลิก' : steps[Math.min(cur, 5)]
   const statusColor = cancelled ? 'var(--red)' : PROD_STATUS_COLOR[r.order_status ?? ''] ?? 'var(--yellow)'
-
-  const TkCard = ({ title, icon, children }: { title: string; icon: string; children: React.ReactNode }) => (
-    <div className="tk-card">
-      <div className="tk-card-h">
-        <svg width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d={icon} /></svg>
-        <span>{title}</span>
-      </div>
-      {children}
-    </div>
-  )
 
   return (
     <main className="tk th-erp">

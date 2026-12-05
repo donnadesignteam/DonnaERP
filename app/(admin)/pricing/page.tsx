@@ -3,7 +3,7 @@
 import NotifyBell from '@/components/NotifyBell'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 
 const colLabel: Record<string, string> = {
   type: 'ประเภท', product_type: 'ประเภทสินค้า', name: 'ชื่อ',
@@ -12,15 +12,18 @@ const colLabel: Record<string, string> = {
 
 export default function PricingPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้วดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<any[]>('pricing')
+  const cached = peekPageCache<any[]>('pricing')
   const [pricing, setPricing] = useState<any[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<NonNullable<typeof cached>>(cached ? null : 'pricing', c => { setPricing(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
 
   useEffect(() => {
     ;(async () => {
-      const { data } = await supabase.from('pricing').select('*').order('id')
-      setPageCache('pricing', data ?? [])
-      setPricing(data ?? [])
+      const { data, error } = await supabase.from('pricing').select('*').order('id')
+      if (!error) {   // โหลดไม่สำเร็จ → คงรายการเดิม/แคชไว้ (เดิมล้างเป็นว่างแล้วจำค่าว่างทับแคช)
+        setPageCache('pricing', data ?? [])
+        setPricing(data ?? [])
+      }
       setLoading(false)
     })()
   }, [])

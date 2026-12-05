@@ -44,7 +44,8 @@ export default function ActivityLog() {
   }, [cat, logs])
 
   // โหลดใหม่เมื่อเปลี่ยนหมวด
-  useEffect(() => { load(true) /* eslint-disable-next-line */ }, [cat])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(true) }, [cat])
 
   const cats = ['', 'ออเดอร์', 'เคลม', 'งานติดตั้ง', 'สั่งซื้อ', 'สต็อก', 'ใบลา', 'สแกนผลิต']
 

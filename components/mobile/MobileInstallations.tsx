@@ -4,7 +4,7 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { matchSerial, installSerial } from '@/lib/serialNo'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { HOLIDAYS } from '@/lib/holidays'
 import { itemBlockLines, splitPullItems, pullRuns, type RawItem } from '@/lib/itemFormat'
 import { DAYS_TH, TH_MONTHS, ymdOf, monthCells } from '@/lib/shopCalendar'
@@ -14,6 +14,7 @@ import ScanFolderButton from './ScanFolderButton'
 import { usePhotoViewer, type Photo } from './PhotoStrip'
 import OrderDetailModal from '@/components/OrderDetailModal'
 import { useResync } from '@/lib/useResync'
+import { fetchByIds } from '@/lib/fetchByIds'
 
 // ปฏิทินงานติดตั้งบนมือถือ — ดูอย่างเดียว (เดสก์ท็อป = app/(admin)/installations)
 type Installation = {
@@ -95,9 +96,11 @@ function JobItems({ items }: { items: RawItem[] }) {
 }
 
 export default function MobileInstallations() {
-  const cached = getPageCache<Installation[]>('installations')
+  // ‼️ หน้ามือถือดึงแค่บางคอลัมน์ → แคชชื่อ m:… แยกจากหน้าคอม (เดิมเขียนทับชื่อเดียวกัน หน้าคอมได้แถวขาดคอลัมน์จนกว่าจะโหลดเสร็จ)
+  const cached = peekPageCache<Installation[]>('m:installations') ?? peekPageCache<Installation[]>('installations')
   const [rows, setRows] = useState<Installation[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Installation[]>(cached ? null : ['m:installations', 'installations'], c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
   const today = new Date()
@@ -118,16 +121,16 @@ export default function MobileInstallations() {
     if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
     else {
       setError('')
-      setPageCache('installations', data)
+      setPageCache('m:installations', data)
       setUpdatedAt(Date.now())
+      setRows(data)   // โหลดพลาด = คงรายการเดิมไว้
     }
-    setRows(data)
     setLoading(false)
     setItemsLoading(true)
     // รายการสินค้าอยู่ที่ออเดอร์ต้นทาง ต้องดึงตามมาอีกรอบ (เหมือนหน้าเดสก์ท็อป)
     const orderIds = data.map(r => r.source_order_id).filter((v): v is string => !!v)
     if (orderIds.length) {
-      const { data: oes } = await supabase.from('order_entries').select('id, items').in('id', orderIds)
+      const { data: oes } = await fetchByIds<{ id: string; items: RawItem[] | null }>(orderIds, ids => supabase.from('order_entries').select('id, items').in('id', ids))
       const map: Record<string, RawItem[]> = {}
       for (const oe of (oes ?? []) as { id: string; items: RawItem[] | null }[]) {
         if (Array.isArray(oe.items) && oe.items.length) map[oe.id] = oe.items

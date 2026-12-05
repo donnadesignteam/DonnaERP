@@ -4,7 +4,7 @@ import NotifyBell from '@/components/NotifyBell'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { PROD_STATUS_COLOR } from '@/lib/orderTabs'
 
 // สีแยกตามขั้นผลิต — ให้ตรงกับหน้าออเดอร์ (PROD_STATUS_COLOR ใน OrderWorkspace)
@@ -16,10 +16,11 @@ const IN_PRODUCTION = ['รอดำเนินการ', 'ตัดผ้า�
 
 export default function WorkStatusPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้วดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<{ ws: any[]; ord: any[] }>('work-status')
+  const cached = peekPageCache<{ ws: any[]; ord: any[] }>('work-status')
   const [orders, setOrders] = useState<any[]>(cached?.ord ?? [])
   const [workStatus, setWorkStatus] = useState<any[]>(cached?.ws ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<NonNullable<typeof cached>>(cached ? null : 'work-status', c => { setOrders(c.ord ?? []); setWorkStatus(c.ws ?? []); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
 
   const load = async () => {

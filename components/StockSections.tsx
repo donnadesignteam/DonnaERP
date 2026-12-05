@@ -11,6 +11,7 @@ import { formatItemLines } from '@/lib/itemFormat'
 import { fabricStatus } from '@/lib/fabricStatus'
 import { backdropClose } from '@/lib/backdrop'
 import { loadReuse, printReuse, undoReuse, reuseKey, reuseWho, reuseWhen, type ReuseKind, type ReuseMap } from '@/lib/reuse'
+import { fetchByIds } from '@/lib/fetchByIds'
 
 export type StockTab = 'overview' | 'fabric' | 'rail' | 'office' | 'outsource' | 'returned'
 type Cat = Exclude<StockTab, 'overview' | 'fabric'>
@@ -200,13 +201,13 @@ export function StockItemsTab({ category, addReq = 0 }: { category: Cat; addReq?
     ;(async () => {
       const done = new Set<string>()
       if (oids.length) {
-        const { data } = await supabase.from('order_entries').select('id').in('id', oids).eq('order_status', 'จัดส่งแล้ว')
-        const ok = new Set((data ?? []).map(r => r.id as string))
+        const { data } = await fetchByIds<{ id: string }>(oids, ids => supabase.from('order_entries').select('id').in('id', ids).eq('order_status', 'จัดส่งแล้ว'))
+        const ok = new Set(data.map(r => r.id))
         mine.forEach(it => { if (it.order_id && ok.has(it.order_id)) done.add(it.id) })
       }
       if (pids.length) {
-        const { data } = await supabase.from('purchase_orders').select('id').in('id', pids).eq('status', 'จัดส่งแล้ว')
-        const ok = new Set((data ?? []).map(r => r.id as string))
+        const { data } = await fetchByIds<{ id: string }>(pids, ids => supabase.from('purchase_orders').select('id').in('id', ids).eq('status', 'จัดส่งแล้ว'))
+        const ok = new Set(data.map(r => r.id))
         mine.forEach(it => { if (it.po_id && ok.has(it.po_id)) done.add(it.id) })
       }
       setShipped(done)

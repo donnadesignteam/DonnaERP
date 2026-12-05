@@ -32,3 +32,7 @@ export function ymdLocal(d: Date | string | number): string {
 
 // วันนี้ (YYYY-MM-DD) ตามเวลาเครื่อง
 export const todayYmd = () => ymdLocal(new Date())
+
+// เดือน (YYYY-MM) ของเวลานี้ตามเวลาไทย — ใช้แบ่งรายงานรายเดือน
+// ‼️ ห้ามตัด created_at/scanned_at (เวลา UTC จากฐาน) ด้วย .slice(0, 7) ตรงๆ — งานช่วง 00:00–07:00 ของวันที่ 1 จะไปนับเป็นเดือนก่อน
+export const ymLocal = (d: Date | string | number) => ymdLocal(d).slice(0, 7)

@@ -4,7 +4,7 @@ import { compressImage } from '@/lib/packingPhotos'
 import NotifyBell from '@/components/NotifyBell'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { HOLIDAYS } from '@/lib/holidays'
 // ค่าคงที่ปฏิทินย้ายไป lib/shopCalendar.ts — ใช้ร่วมกับหน้ามือถือ (/m/calendar)
@@ -13,7 +13,7 @@ import { EMPLOYEES } from '@/lib/staff'
 import { fetchEmployeeOptions } from '@/lib/staffDb'
 import { recordAction } from '@/lib/history'
 import { tUpdate, prevOf } from '@/lib/trackedDb'
-import { opUpdate, opInsert, opDelete } from '@/lib/historyOps'
+import { opInsert, opDelete } from '@/lib/historyOps'
 import { useConfirm } from '@/components/ConfirmDialog'
 import { LEAVE_TYPES, rangeDays, vacationMaxDays, applyLeaveToStaff, isQuotaApplied, isApproved } from '@/lib/leave'
 import { todayYmd } from '@/lib/thaiDate'
@@ -97,9 +97,10 @@ function tenureText(days: number): string {
 
 export default function EmployeesPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<Leave[]>('leave_requests')
+  const cached = peekPageCache<Leave[]>('leave_requests')
   const [leaves, setLeaves] = useState<Leave[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Leave[]>(cached ? null : 'leave_requests', c => { setLeaves(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   // กล่องยืนยันของเว็บเอง (ไม่ใช้ window.confirm — ดูเหตุผลใน components/ConfirmDialog.tsx)
   const { ask, confirmDialog } = useConfirm()
@@ -360,12 +361,8 @@ export default function EmployeesPage() {
     load()
   }
 
-  const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y - 1) } else setMonth(m => m - 1) }
-  const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1) } else setMonth(m => m + 1) }
-
   const dim = new Date(year, month + 1, 0).getDate()
   const first = (new Date(year, month, 1).getDay() + 6) % 7
-  const cells = Array.from({ length: 42 }, (_, i) => { const d = i - first + 1; return d > 0 && d <= dim ? d : null })
 
   // อายุงาน + สิทธิลาพักร้อน ของพนักงานที่เลือกในฟอร์มลา
   const selTenure = form.employee_code ? tenureDays(form.employee_code) : null
@@ -378,7 +375,6 @@ export default function EmployeesPage() {
   // ใบลาที่ยังไม่มีใครตัดสิน — ยังไม่มีใครกดอนุมัติ และยังไม่มีใครกดไม่อนุมัติ
   const isPending = (l: Leave) =>
     !isApproved(l) && l.supervisor_approval !== 'ไม่อนุมัติ' && l.hr_approval !== 'ไม่อนุมัติ'
-  const pendingLeaves = leaves.filter(isPending)
 
   // กรอง/เรียงบนค่า stable (แถวไม่เด้งหนีตอนกดอนุมัติ) แล้วคืนค่าสดก่อนวาด
   const leaveDefs: FilterDef<Leave>[] = [

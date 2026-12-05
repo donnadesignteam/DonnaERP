@@ -10,14 +10,14 @@ import { syncRows, byEntryDateDesc } from '@/lib/rowCache'
 import { useResync, resyncOnReconnect } from '@/lib/useResync'
 import { changedOnly } from '@/lib/changedOnly'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
-import { itemBlockLines, heightText, formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, emptyItem as emptyRawItem } from '@/lib/itemFormat'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
+import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, emptyItem as emptyRawItem } from '@/lib/itemFormat'
 import { railLink } from '@/lib/rail'
 import { installSerial, formatSerial, matchSerial } from '@/lib/serialNo'
 import { buildCustomerBook } from '@/lib/customerBook'
 import CustomerPickStep from '@/components/CustomerPickStep'
 import { TECH_OPTIONS } from '@/lib/techs'
-import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, type QuickTab } from '@/lib/orderTabs'
+import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, sameDay, type QuickTab } from '@/lib/orderTabs'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { effShipping } from '@/lib/shipping'
 import { thaiTrackStatus } from '@/lib/trackExtract'
@@ -35,7 +35,7 @@ import { stampInsert, oeUpdate, oeInsert, instUpdate, instInsert, claimUpdate } 
 import { useConfirm } from '@/components/ConfirmDialog'
 import AnchoredMenu from '@/components/AnchoredMenu'
 import { usePrintColumns, PrintColumnPicker, PrintScopePicker, printTableHtml, type PrintCol } from '@/components/PrintColumnPicker'
-import { WORK_TYPE_OPTIONS, ZONES, TECHS as INST_TECHS, statusOptions, statusLabel, normStatus, rowColor as instColor, INSTALL_COLUMNS, WORK_PILL_BG, INST_PILL_BG } from '@/lib/installMeta'
+import { WORK_TYPE_OPTIONS, ZONES, TECHS as INST_TECHS, statusOptions, statusLabel, normStatus, INSTALL_COLUMNS, WORK_PILL_BG, INST_PILL_BG } from '@/lib/installMeta'
 import { orderPatchFromInstall, installPatchFromOrder } from '@/lib/installOrderSync'
 import { useStableView } from '@/lib/useStableView'
 import { TH_MONTHS } from '@/lib/shopCalendar'
@@ -44,8 +44,6 @@ import { parseMoney } from '@/lib/money'
 // ข้อความใบออเดอร์ (คัดลอก/ใบปริ้นแบบฟอร์ม) อยู่ใน lib/orderPrint.ts — หน้าปฏิทินติดตั้งใช้ตัวเดียวกัน
 import { formatOrderText, formatOrderHtml } from '@/lib/orderPrint'
 import { feeOf, feeText, itemsPreview } from '@/lib/orderMoney'
-import * as XLSX from 'xlsx'
-import QRCode from 'qrcode'
 import { takeSerialNumber } from '@/lib/serialCounter'
 import { PlatformIcon, CourierIcon, INSTALL_ICON_PATH } from '@/components/BrandMark'
 import CreamSelect from '@/components/CreamSelect'
@@ -53,6 +51,7 @@ import CreamDate from '@/components/CreamDate'
 import { pillBg, pillInk } from '@/components/OrderDetailModal'
 import { READ_ONLY } from '@/lib/readOnly'
 import { backdropClose } from '@/lib/backdrop'
+import { qrDataUrl } from '@/lib/qr'
 
 type Item = {
   type: string
@@ -226,17 +225,6 @@ const MISSING_STYLE: React.CSSProperties = { background: 'var(--missing-bg)', bo
 const itemsOutsourceText = (items: Item[]): string =>
   items.map(it => (it.outsource ?? '').trim()).filter(Boolean).join(', ')
 
-// ความกว้างอาจเป็น "1.69+0.49" (รางต่อโค้ง) ต้องเก็บทั้งสองค่าไว้ให้ช่างเห็น
-// ทศนิยม: ปกติ 2 ตำแหน่ง ถ้าลงมา 3 ตำแหน่งเก็บ 3 ตำแหน่งตามต้นฉบับ
-const widthText = (w: number | string): string => {
-  const raw = typeof w === 'string' ? w.trim() : ''
-  if (raw.includes('+')) return raw
-  const n = Number(w)
-  if (!(n > 0)) return ''
-  const dec = (String(w ?? '').trim().split('.')[1] || '').length
-  return n.toFixed(dec >= 3 ? 3 : 2)
-}
-
 const PLATFORMS = ['Tiktok','Tiktok-Chat','Shopee','Shopee-Chat','Lazada','Facebook','LineOA',
   'Lineส่วนตัวยุน','Lineส่วนตัวสู้','Lineส่วนตัวเฟิร์น','Lineส่วนตัวน็อต','หน้าร้าน',
   'เคลม:Shopee','เคลม:Lazada','เคลม:Tiktok','เคลม:Facebook','เคลม:หน้าร้าน',
@@ -342,21 +330,9 @@ const emptyForm = (): Omit<Entry, 'id' | 'created_at' | 'updated_at' | 'shipping
   order_assigned: 'รออัพเดท',
 })
 
-const STATUS_COLOR: Record<string, string> = {
-  'อยู่ในกำหนด': '#6F8F6A',
-  'งานเสร็จแล้ว': 'var(--blue)',
-}
-
 // PROD_STATUSES / INSTALL_STATUSES / PROD_STATUS_COLOR / OUTSIDE_PLATFORMS / matchQuickTab
 // ย้ายไป lib/orderTabs.ts แล้ว — ใช้ร่วมกับหน้ามือถือ (/m/orders) จะได้ไม่กรองข้อมูลเพี้ยนจากกัน
 
-const OUTSIDE_STATUSES = ['รอดำเนินการ', 'เสร็จสิ้น', 'รอยอดปลายทาง', 'ยกเลิก']
-const OUTSIDE_STATUS_COLOR: Record<string, string> = {
-  'รอดำเนินการ': '#C79A4B',
-  'เสร็จสิ้น': '#6F8F6A',
-  'รอยอดปลายทาง': '#6E8CA0',
-  'ยกเลิก': '#C0563F',
-}
 const PAYMENT_STATUSES = ['ยังไม่ชำระ', 'มัดจำ', 'มัดจำ50%', 'ชำระครบ']
 const PAYMENT_STATUS_COLOR: Record<string, string> = {
   'ยังไม่ชำระ': '#C79A4B',
@@ -419,12 +395,6 @@ const SHIPPED_PAGE_SIZE = 150
 const DEMO_LOCAL_TICKS = READ_ONLY   // โหมดอ่านอย่างเดียว (โคลน) ติ๊กบนจอได้แต่ไม่บันทึก · เว็บจริง = false
 
 const isClaimRow = (platform: string | null | undefined) => (platform ?? '').startsWith('เคลม:')
-
-// 'YYYY-MM-DD' -> 'D/M/YYYY' (ใบปริ้นตาราง — วันกำหนดของงานนอก/ติดตั้ง/เคลมเก็บเป็น date ธรรมดา)
-const thaiDMY = (v: string) => {
-  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})/)
-  return m ? `${Number(m[3])}/${Number(m[2])}/${m[1]}` : v
-}
 
 // ปริ้นใบงานเกิน 24 ชม. แล้ว แต่สถานะผลิตยังไม่ขยับ (ยังเป็น "รอดำเนินการ")
 const isPrintedPending = (r: Entry) => {
@@ -501,7 +471,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const modalDownOnBackdrop = useRef(false)
   const tableCardRef = useRef<HTMLDivElement>(null)
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<{ rows: Entry[]; sortOrder: string[] }>('order_entries')
+  const cached = peekPageCache<{ rows: Entry[]; sortOrder: string[] }>('order_entries')
   const [rows, setRowsRaw] = useState<Entry[]>(() => uniqById(cached?.rows ?? []))
   // ‼️ 13ก.ย.69 (ของจริง f59bd24) ออเดอร์ขึ้นซ้ำ 2-4 แถว (ลบอันเดียวหายหมด เพราะ id เดียวกัน): realtime INSERT มาถึงระหว่างรอ
   //    syncInstallation/อัปรูป แล้วหน้าต่างเพิ่มออเดอร์ต่อท้ายใบเดิมซ้ำอีกรอบ → ทุกครั้งที่ตั้งค่าแถว ตัด id ซ้ำทิ้ง
@@ -522,7 +492,6 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [platformFilters, setPlatformFilters] = useState<string[]>([])
   const [courierFilters, setCourierFilters] = useState<string[]>([])
   const [urgentFilter, setUrgentFilter] = useState<boolean | null>(null)
-  const [installFilter, setInstallFilter] = useState<boolean | null>(null)
   const [adminFilters, setAdminFilters] = useState<string[]>([])
   const [techFilters, setTechFilters] = useState<string[]>([])
   const [shippingDateFrom, setShippingDateFrom] = useState('')
@@ -531,6 +500,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [openFilter, setOpenFilter] = useState<'platform' | 'courier' | 'status' | 'admin' | 'tech' | 'shipping' | 'urgent' | 'install' | 'days' | 'updated' | 'out-days' | 'out-deadline' | 'out-platform' | 'out-payment' | 'out-assigned' | 'out-admin' | 'out-status' | 'out-done' | 'out-installed' | 'out-updated' | 'out-created' | 'pay-date' | 'ship-date' | 'items' | 'out-items' | null>(null)
   const [daysSort, setDaysSort] = useState<'asc' | 'desc' | null>('asc')
   const [sortOrder, setSortOrder] = useState<string[]>(cached?.sortOrder ?? [])
+  useRestorePageCache<{ rows: Entry[]; sortOrder: string[] }>(cached ? null : 'order_entries', c => { setRows(c.rows ?? []); setSortOrder(c.sortOrder ?? []); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [updatedSort, setUpdatedSort] = useState<'asc' | 'desc' | null>(null)
   // เรียงตามวันที่สร้าง/วันที่ชำระ (entry_date) — ใช้ร่วมกันทุกแท็บ ทับการเรียงแบบอื่นเมื่อเลือกไว้
   const [createdSort, setCreatedSort] = useState<'asc' | 'desc' | null>(null)
@@ -584,14 +554,15 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [openAction, setOpenAction] = useState<string | null>(null)
   const [actionRect, setActionRect] = useState<DOMRect | null>(null)
   // จัดส่งแล้ว + ติดตามพัสดุ — manual = ผู้ใช้เลือกเจ้าเองจาก dropdown แล้ว ไม่ต้องเดาทับ
-  const [shipModal, setShipModal] = useState<{ id: string; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)
+  // orig = เลขที่มีตอนเปิดกล่อง (ไว้แยกว่าเลขไหนผู้ใช้ลบเอง / เลขไหนเครื่องอื่นเพิ่มเข้ามาระหว่างเปิดค้าง)
+  const [shipModal, setShipModal] = useState<{ id: string; orig?: string[]; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)
   const [shipSaving, setShipSaving] = useState(false)
   const [editShipped, setEditShipped] = useState<string | null>(null)  // "<entry id>|<done_at|shipped_at>" ที่กำลังแก้วัน-เวลา
   const [trackModal, setTrackModal] = useState<string | null>(null)   // entry id ที่เปิดดูสถานะพัสดุ
   const [trackChecking, setTrackChecking] = useState<string | null>(null)  // entry id ที่กำลังเช็ค — แยกต่อออเดอร์ กันเช็คตัวหนึ่งค้างแล้วล็อกทั้งหน้า
   const [trackError, setTrackError] = useState('')
   const [extReady, setExtReady] = useState(false)                     // Chrome extension "Donna Track" ติดตั้งอยู่ไหม
-  const [extPrompt, setExtPrompt] = useState<{ id: string; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)  // popup ชวนติดตั้ง extension (เก็บ payload ไว้ไปต่อ shipModal)
+  const [extPrompt, setExtPrompt] = useState<{ id: string; orig?: string[]; parcels: { no: string; carrier: string; manual: boolean }[] } | null>(null)  // popup ชวนติดตั้ง extension (เก็บ payload ไว้ไปต่อ shipModal)
   const [printAsk, setPrintAsk] = useState<Entry[] | null>(null) // หลายรายการ → ถามก่อนว่าตาราง/ฟอร์ม
   const [editCell, setEditCell] = useState<{id: string; field: string; val: string} | null>(null)
   const [shipDtEdit, setShipDtEdit] = useState<{ id: string; date: string; time: string } | null>(null) // จิ้มคอลัมน์ต้องส่งภายในเพื่อแก้วัน/เวลา
@@ -697,7 +668,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       if (claimRes.error) claimRes = await fetchAllRows<ClaimSource>(() => supabase.from('claims').select(CLAIM_COLS).order('id', { ascending: true }))
       return claimRes
     }
-    const [{ data, error: err }, { data: insts }, claimRes] = await Promise.all([
+    const [{ data, error: err }, { data: insts, error: instErr }, claimRes] = await Promise.all([
       syncRows<Entry>({
         key: 'workspace', table: 'order_entries', select: '*', sort: byEntryDateDesc,
         full: () => supabase.from('order_entries').select('*').order('entry_date', { ascending: false, nullsFirst: false }).order('id', { ascending: true }),
@@ -708,13 +679,19 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       // งานเคลมจากหน้าเคลม (ตาราง claims) → โชว์ปนในหมวดออเดอร์ด้วย จะได้เรียงวันที่เหลือรวมกัน
       loadClaims(),
     ])
-    if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
-    setNonOrderIds(new Set(insts.filter(i => i.source_order_id && i.work_type !== 'งานติดตั้ง').map(i => i.source_order_id as string)))
-    // แท็บงานติดตั้งเอา Serial/งาน/สถานะ มาโชว์+แก้ได้ตรงตาราง
-    setInstMeta(Object.fromEntries(insts.filter(i => i.source_order_id).map(i =>
-      [i.source_order_id as string, { id: i.id, work_type: i.work_type, serial_no: i.serial_no, installation_status: i.installation_status,
-        install_zone: i.install_zone, technician_type: i.technician_type }])))
-    const claimEntries = claimRes.data.map(claimToEntry)
+    // ‼️ โหลดออเดอร์พลาด (เน็ตหลุดกลางทาง) → คงตารางเดิมไว้ ไม่ทับด้วยข้อมูลครึ่งๆ กลางๆ
+    //    เดิมตั้งแถวเป็นส่วนที่ได้มา (บางหน้า/ว่าง) + จำลงแคช → ตารางหาย และนำเข้าไฟล์ Shopee แล้วเช็กใบซ้ำไม่เจอ
+    if (err) { setError(`โหลดข้อมูลไม่ได้: ${err.message}`); setLoading(false); return }
+    // งานติดตั้งโหลดพลาด → คงข้อมูลแท็บงานติดตั้งเดิมไว้
+    if (!instErr) {
+      setNonOrderIds(new Set(insts.filter(i => i.source_order_id && i.work_type !== 'งานติดตั้ง').map(i => i.source_order_id as string)))
+      // แท็บงานติดตั้งเอา Serial/งาน/สถานะ มาโชว์+แก้ได้ตรงตาราง
+      setInstMeta(Object.fromEntries(insts.filter(i => i.source_order_id).map(i =>
+        [i.source_order_id as string, { id: i.id, work_type: i.work_type, serial_no: i.serial_no, installation_status: i.installation_status,
+          install_zone: i.install_zone, technician_type: i.technician_type }])))
+    }
+    // งานเคลมโหลดพลาด → ใช้แถวเคลมเดิมที่มีอยู่ (เดิมแถวเคลมหายจากตารางทั้งหมด)
+    const claimEntries = claimRes.error ? rows.filter(isClaimEntry) : claimRes.data.map(claimToEntry)
     const entries = scope === 'claims' ? data : [...data, ...claimEntries]
     const order = computeSortOrder(entries, daysSort)
     setPageCache('order_entries', { rows: entries, sortOrder: order })
@@ -1147,7 +1124,11 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     if (!status) return
     // ออเดอร์จัดส่งแล้ว → รายการในหมวดสั่งซื้อที่ผูกกันไว้ เปลี่ยนเป็น "ของเข้าแล้ว" ให้เลย
     if (status === 'จัดส่งแล้ว') await markPOReceivedForOrders([id])
-    const prev = Array.isArray(existing) ? existing : []
+    // ‼️ อ่านประวัติล่าสุดจากฐานก่อนต่อท้าย — ในจออาจตามไม่ทัน (หน้าสแกนเพิ่งต่อท้ายจากอีกเครื่อง) เดิมเขียนทับหาย
+    //    อ่านไม่ได้ = ไม่แตะประวัติเลย (ดีกว่าเขียนทับ)
+    const { data: cur, error: rErr } = await supabase.from('order_entries').select('status_history').eq('id', id).maybeSingle()
+    if (rErr) return
+    const prev: StatusEvent[] = Array.isArray(cur?.status_history) ? cur.status_history : (Array.isArray(existing) ? existing : [])
     if (prev.length && prev[prev.length - 1]?.status === status) return  // กันบันทึกซ้ำสถานะเดิม
     const next = [...prev, { status, at: now, by: null }]
     const { error } = await oeUpdate({ status_history: next }).eq('id', id)
@@ -1411,12 +1392,18 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     if (parcels.length === 0) { alert('กรอกเลขพัสดุอย่างน้อย 1 เลข'); return }
     setShipSaving(true)
     const now = new Date().toISOString()
-    const prev = Array.isArray(row?.shipments) ? row!.shipments! : []
+    // ‼️ อ่านเลขล่าสุดจากฐานก่อน — ระหว่างเปิดกล่องค้างไว้ หน้าสแกน/เครื่องอื่นอาจเพิ่มเลขเข้ามา (เดิมบันทึกทับหาย)
+    const { data: curRow, error: curErr } = await supabase.from('order_entries').select('shipments').eq('id', shipModal.id).maybeSingle()
+    if (curErr) { setShipSaving(false); alert(`บันทึกไม่สำเร็จ: ${curErr.message}`); return }
+    const prev: Shipment[] = Array.isArray(curRow?.shipments) ? curRow.shipments : (Array.isArray(row?.shipments) ? row!.shipments! : [])
     const list: Shipment[] = parcels.map(p => {
       const carrier = p.carrier || detectCarrier(p.no, row?.courier) || 'อื่นๆ'
       const old = prev.find(s => s.no === p.no)
       return old ? { ...old, carrier } : { no: p.no, carrier, status: '', events: null, checked_at: null }
     })
+    // เลขที่เพิ่มเข้ามาจากที่อื่นระหว่างเปิดกล่อง (ไม่ใช่เลขที่ผู้ใช้ลบเองในกล่อง) → เก็บไว้ต่อท้าย
+    const removedHere = new Set((shipModal.orig ?? []).filter(no => !parcels.some(p => p.no === no)))
+    for (const s of prev) if (s?.no && !removedHere.has(s.no) && !list.some(x => x.no === s.no)) list.push(s)
     const updates = { shipments: list, is_urgent: true, order_status: 'จัดส่งแล้ว', shipped_at: row?.shipped_at || now, updated_at: now }
     const { error: err } = await oeUpdate(updates).eq('id', shipModal.id)
     setShipSaving(false)
@@ -1666,9 +1653,11 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     }))
   }
 
-  function processFileBuffer(buf: ArrayBuffer, filename: string) {
+  async function processFileBuffer(buf: ArrayBuffer, filename: string) {
     setFileParseError('')
     try {
+      // ตัวอ่าน Excel ใหญ่ (~400KB) — โหลดเฉพาะตอนนำเข้าไฟล์ ไม่ให้หน้าออเดอร์ต้องโหลดทุกครั้งที่เปิด
+      const XLSX = await import('xlsx')
       const wb = XLSX.read(buf, { type: 'array', cellDates: true })
       // แยกชนิดไฟล์อัตโนมัติ: ไฟล์รายรับมีชีท "Income", ไฟล์ออเดอร์มีชีทเดียว
       const incomeSheet = wb.SheetNames.find(n => n.trim().toLowerCase() === 'income')
@@ -1724,10 +1713,10 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   }
 
   function handleFile(file: File) {
-    const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls') || file.name.endsWith('.xlsm')
+    const isExcel = /\.(xlsx|xls|xlsm)$/i.test(file.name)   // ไม่สนตัวพิมพ์ใหญ่/เล็ก (เดิม .XLSX ถูกอ่านเป็นข้อความแล้วพัง)
     setFileReading(true)
     // แยกไฟล์หนักจนหน้าเว็บนิ่ง → รอให้ข้อความ "กำลังอ่านไฟล์" ขึ้นจอก่อน (setTimeout) แล้วค่อยเริ่มแยก
-    const done = (fn: () => void) => setTimeout(() => { try { fn() } finally { setFileReading(false) } }, 30)
+    const done = (fn: () => void | Promise<void>) => setTimeout(async () => { try { await fn() } finally { setFileReading(false) } }, 30)
     const reader = new FileReader()
     reader.onerror = () => setFileReading(false)
     if (isExcel) {
@@ -1805,7 +1794,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       }
     })
 
-    let updatedIds: string[] = []
+    const updatedIds: string[] = []
     for (const r of dropoffUpdateRows) {
       const existing = rows.find(row => row.order_number === r.orderNumber)
       if (!existing) continue
@@ -1884,31 +1873,6 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     return arr.includes(val) ? arr.filter(x => x !== val) : [...arr, val]
   }
 
-  function parsePasteItems(text: string): Item[] {
-    return text.trim().split('\n')
-      .map(l => l.trim()).filter(Boolean)
-      .map(line => {
-        const c = line.split('\t')
-        return {
-          type: c[0]?.trim() || '',
-          floors: null,
-          rail_head: '',
-          hook_type: '',
-          eyelet_color: '',
-          fabric_type: '',
-          color_code: c[1]?.trim() || '',
-          color_name: c[2]?.trim() || '',
-          color_desc: '',
-          width: c[3]?.trim() || '',
-          height: c[4]?.trim() || '',
-          quantity: c[5]?.trim() || 1,
-          unit: c[6]?.trim() || 'ชุด',
-          hooks: '',
-          note: c[7]?.trim() || '',
-        }
-      })
-  }
-
   function parseShippingDate(s: string): Date | null {
     if (!s || s === '-') return null
     const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
@@ -1941,19 +1905,19 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   }
 
   const searching = search.trim().length > 0
+  const searchLc = search.toLowerCase()
   const displayedFrozen = scopedRows.filter(r => {
     const matchMonth = month === 'all' || monthKey(r) === month
-    const matchSearch = (r.customer_name ?? '').toLowerCase().includes(search.toLowerCase()) ||
-      (r.order_number ?? '').toLowerCase().includes(search.toLowerCase()) ||
+    const matchSearch = (r.customer_name ?? '').toLowerCase().includes(searchLc) ||
+      (r.order_number ?? '').toLowerCase().includes(searchLc) ||
       // เลขที่ใบ: DR (งานนอก) / DM (เคลม) อยู่ในแถว · IN (งานติดตั้ง) อยู่ในแถวปฏิทินที่ผูกกับใบนี้
-      (!!search.trim() && (matchSerial(r.serial_no, search) || matchSerial(installSerial(instMeta[r.id]?.serial_no), search)))
+      (searching && (matchSerial(r.serial_no, search) || matchSerial(installSerial(instMeta[r.id]?.serial_no), search)))
     const matchStatus = statusFilters.length === 0 || statusFilters.includes(r.order_status ?? '')
     const matchPlatform = platformFilters.length === 0 || platformFilters.includes(r.platform ?? '')
     const matchCourier = courierFilters.length === 0 || courierFilters.includes(r.courier ?? '')
     const matchAdmin = adminFilters.length === 0 || adminFilters.includes(r.admin_name ?? '')
     const matchTech = techFilters.length === 0 || techFilters.includes(r.technician ?? '')
     const matchUrgent = urgentFilter === null || r.is_urgent === urgentFilter
-    const matchInstall = installFilter === null || r.is_installation === installFilter
     const matchShipping = (() => {
       if (!shippingDateFrom && !shippingDateTo) return true
       const d = parseShippingDate(r.shipping_datetime)
@@ -1974,7 +1938,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     const matchStatusStale = !statusStaleFilter || isStatusStale(r)
     // งานในปฏิทินที่ยังไม่ใช่งานติดตั้ง (เช่น รอวัดหน้างาน) ไม่ต้องขึ้นในหมวดออเดอร์
     const matchFromCalendar = !nonOrderIds.has(r.id)
-    return matchMonth && matchSearch && matchStatus && matchPlatform && matchCourier && matchAdmin && matchTech && matchUrgent && matchInstall && matchShipping && matchQuick && matchIncomplete && matchUnprinted && matchPrintedPending && matchDropoffPending && matchStatusStale && matchFromCalendar
+    return matchMonth && matchSearch && matchStatus && matchPlatform && matchCourier && matchAdmin && matchTech && matchUrgent && matchShipping && matchQuick && matchIncomplete && matchUnprinted && matchPrintedPending && matchDropoffPending && matchStatusStale && matchFromCalendar
   })
 
   if (colorSort) {
@@ -1994,8 +1958,13 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     displayedFrozen.sort((a, b) => (orderMap.get(a.id) ?? 999999) - (orderMap.get(b.id) ?? 999999))
   }
 
+  // ตารางที่โชว์ขึ้นกับแท็บ — คำนวณเฉพาะชุดของแท็บที่เปิดอยู่
+  // (เดิมกรอง+เรียงครบทั้ง 3 ชุดทุกครั้งที่หน้าวาดใหม่ เช่นทุกตัวอักษรที่พิมพ์ในช่องค้นหา/ฟอร์ม)
+  const tabView: 'all' | 'out' | 'platform' = (quickFilter === 'all' || quickFilter === 'claim' || quickFilter === 'shipped') ? 'all'
+    : (quickFilter === 'outside' || quickFilter === 'install') ? 'out' : 'platform'
+
   // คืนค่าสดก่อนเอาไปวาดบนจอ — ลำดับ/สมาชิกได้จาก stable แล้ว แต่ข้อมูลที่โชว์ต้องเป็นของล่าสุด
-  const displayed = pinFirst(displayedFrozen.map(live))
+  const displayed: Entry[] = tabView === 'platform' ? pinFirst(displayedFrozen.map(live)) : []
 
   // ตัวเลือกกรองคอลัมน์แอดมิน = รายชื่อในช่องเลือก + ชื่อที่มีอยู่จริงในข้อมูล
   // (ชื่อที่ระบบใส่ให้อัตโนมัติ เช่น น็อต จะได้กรองได้ด้วย ถึงจะไม่มีในช่องเลือก)
@@ -2004,7 +1973,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     ...rows.map(r => r.admin_name).filter((n): n is string => !!n),
   ]))
 
-  const displayedOut = (() => {
+  const displayedOut: Entry[] = tabView !== 'out' ? [] : (() => {
     let rs = displayedFrozen
     if (outPlatformFilters.length) rs = rs.filter(r => outPlatformFilters.includes(r.platform ?? ''))
     if (outPaymentFilters.length) rs = rs.filter(r => outPaymentFilters.includes(r.payment_status || 'ยังไม่ชำระ'))
@@ -2037,7 +2006,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     return pinFirst(rs.map(live))
   })()
 
-  const displayedAll = (() => {
+  const displayedAll: Entry[] = tabView !== 'all' ? [] : (() => {
     let rs = displayedFrozen
     if (allPlatformFilters.length) rs = rs.filter(r => allPlatformFilters.includes(r.platform ?? ''))
     if (allCourierFilters.length) rs = rs.filter(r => r.is_installation ? allCourierFilters.includes('งานติดตั้ง') : allCourierFilters.includes(r.courier ?? ''))
@@ -2061,31 +2030,31 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         return allUpdatedSort === 'desc' ? db - da : da - db
       })
     } else if (allDaysSort) {
+      // วันต้องส่งของแต่ละแถวคิดครั้งเดียวก่อนเรียง (เดิมแปลงข้อความวันที่ใหม่ทุกครั้งที่เทียบ = หลายหมื่นครั้งต่อการวาด)
+      const getMs = (r: Entry) => {
+        const isOut = OUTSIDE_PLATFORMS.includes(r.platform ?? '') || r.is_installation
+        if (isOut) return r.deadline ? new Date(r.deadline).getTime() : null
+        const eff = effShipping(r)
+        if (!eff || eff === '-') return null
+        const m = eff.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
+        return m ? new Date(parseInt(m[3]), parseInt(m[2]) - 1, parseInt(m[1])).getTime() : null
+      }
+      const msOf = new Map<Entry, number | null>(rs.map(r => [r, getMs(r)]))
       rs = [...rs].sort((a, b) => {
         // เรียงน้อยไปมาก: งานเสร็จ (is_urgent) เลื่อนไปอยู่ล่างสุดเสมอ
         if (allDaysSort === 'asc' && !!a.is_urgent !== !!b.is_urgent) return a.is_urgent ? 1 : -1
-        const getMs = (r: Entry) => {
-          const isOut = OUTSIDE_PLATFORMS.includes(r.platform ?? '') || r.is_installation
-          if (isOut) return r.deadline ? new Date(r.deadline).getTime() : null
-          const eff = effShipping(r)
-          if (!eff || eff === '-') return null
-          const m = eff.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/)
-          return m ? new Date(parseInt(m[3]), parseInt(m[2]) - 1, parseInt(m[1])).getTime() : null
-        }
-        const da = getMs(a), db = getMs(b)
+        const da = msOf.get(a) ?? null, db = msOf.get(b) ?? null
         if (da === null && db === null) return 0
         if (da === null) return 1
         if (db === null) return -1
-        if (new Date(da).toDateString() === new Date(db).toDateString()) return cmpColor(a, b)   // ส่งวันเดียวกัน → เรียงรหัสสี
+        if (sameDay(da, db)) return cmpColor(a, b)   // ส่งวันเดียวกัน → เรียงรหัสสี
         return allDaysSort === 'asc' ? da - db : db - da
       })
     }
     return pinFirst(rs.map(live))
   })()
 
-  const activeDisplayed = (quickFilter === 'all' || quickFilter === 'claim' || quickFilter === 'shipped') ? displayedAll
-    : (quickFilter === 'outside' || quickFilter === 'install') ? displayedOut
-    : displayed
+  const activeDisplayed = tabView === 'all' ? displayedAll : tabView === 'out' ? displayedOut : displayed
 
   const PAGE_SIZE = quickFilter === 'shipped' ? SHIPPED_PAGE_SIZE : Math.max(1, activeDisplayed.length)
   const pageCount = Math.max(1, Math.ceil(activeDisplayed.length / PAGE_SIZE))
@@ -2167,7 +2136,14 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   }
 
   // เปิดป๊อปอัปรายการสินค้า — ถ้าออเดอร์นี้เป็นงานติดตั้ง ดึงรูปหน้างานของแถวในปฏิทินติดตั้งมาแก้ในแผงรูปได้เลย
+  // ใบที่กำลังเปิดดูรูปอยู่ — งานอ่านรูปที่ตอบกลับช้าของใบก่อนหน้าห้ามมาทับรูปของใบที่เปิดอยู่ (ปิดหน้าต่างแล้วล้างทิ้ง)
+  const photoReqRef = useRef('')
+  // id ออเดอร์ที่ยังอ่านรูปหน้างานเดิมไม่สำเร็จ (กำลังโหลด/โหลดพลาด) → ห้ามเขียนรายการรูปของใบนั้นทับ
+  const photoLoadPendingRef = useRef<string | null>(null)
+  useEffect(() => { if (!modal && !itemsModal) photoReqRef.current = '' }, [modal, itemsModal])
+
   const openItemsModal = async (r: Entry) => {
+    photoReqRef.current = `items:${r.id}`
     const f = feeOf(r)
     const fv = f?.amount != null ? String(f.amount) : ''
     setItemsModal({ id: r.id, items: Array.isArray(r.items) ? r.items : [], instId: null, isInst: !!r.is_installation,
@@ -2176,9 +2152,10 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     ph.begin([], null)
     if (!r.is_installation) return
     const { data } = await supabase.from('installations').select('id').eq('source_order_id', r.id).maybeSingle()
-    if (!data) return
-    // อ่านรูปแยกคำสั่ง — คอลัมน์ photos อาจยังไม่มี (ยังไม่ได้รัน migrations/add_installation_photos.sql) อ่านไม่ได้ก็ถือว่ายังไม่มีรูป
-    const { data: pRow } = await supabase.from('installations').select('photos').eq('id', data.id).maybeSingle()
+    if (!data || photoReqRef.current !== `items:${r.id}`) return
+    // ‼️ อ่านรูปเดิมไม่สำเร็จ = ไม่เปิดช่องรูป (instId ว่าง → กดบันทึกไม่แตะรูป) — เดิมถือว่า "ยังไม่มีรูป" แล้วบันทึกทับจนรูปเดิมหาย
+    const { data: pRow, error: pErr } = await supabase.from('installations').select('photos').eq('id', data.id).maybeSingle()
+    if (pErr || photoReqRef.current !== `items:${r.id}`) return
     ph.begin(Array.isArray(pRow?.photos) ? pRow.photos : [], data.id)
     setItemsModal(m => m && m.id === r.id ? { ...m, instId: data.id } : m)
   }
@@ -2187,14 +2164,22 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
 
   // เปิดฟอร์มแก้ไขออเดอร์ → ถ้าเป็นงานติดตั้ง ดึงรูปหน้างานของแถวในปฏิทินติดตั้งมาให้แก้ได้เลย
   const loadOrderPhotos = async (r: Entry) => {
+    photoReqRef.current = `edit:${r.id}`
     ph.begin([], null)
     if (!r.is_installation) return
-    const { data } = await supabase.from('installations').select('id, photos').eq('source_order_id', r.id).maybeSingle()
+    photoLoadPendingRef.current = r.id
+    const { data, error: pErr } = await supabase.from('installations').select('id, photos').eq('source_order_id', r.id).maybeSingle()
+    if (pErr || photoReqRef.current !== `edit:${r.id}`) return
     if (data) ph.begin(Array.isArray(data.photos) ? data.photos : [], data.id)
+    if (photoLoadPendingRef.current === r.id) photoLoadPendingRef.current = null
   }
 
   // บันทึกรูปหน้างานลงแถวงานติดตั้งที่ผูกกับออเดอร์ (syncInstallation สร้าง/อัปเดตแถวให้ก่อนหน้านี้แล้ว)
   const saveOrderPhotos = async (orderId: string) => {
+    // ไม่ได้แตะรูปในหน้าต่างนี้ → ไม่เขียนรายการรูป (เดิมเขียนทุกครั้ง: กดบันทึกก่อนรูปเดิมโหลดเสร็จ/โหลดพลาด = รูปหน้างานหายหมด
+    // และรูปที่ช่างเพิ่มจากหน้าปฏิทินระหว่างเปิดฟอร์มค้างไว้ก็โดนทับ)
+    if (!ph.isDirty()) { ph.commit(); return }
+    if (photoLoadPendingRef.current === orderId) { ph.cancel(); throw new Error('รูปหน้างานเดิมโหลดไม่สำเร็จ จึงยังไม่ได้บันทึกรูปที่เพิ่ม/ลบ — เปิดแก้ใหม่แล้วลองอีกครั้ง') }
     const { data } = await supabase.from('installations').select('id').eq('source_order_id', orderId).maybeSingle()
     if (!data) return
     const { error: pErr } = await instUpdate({ photos: ph.photos, updated_at: new Date().toISOString() }).eq('id', data.id)
@@ -2289,28 +2274,6 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       window.scrollTo(window.scrollX, sy)
       await pushToInstall(row, { [field]: val || null })
       if ((oldVal ?? '') !== (val || '')) trackOrderField(id, { [field]: val || null, updated_at: now }, { [field]: oldVal, updated_at: row?.updated_at ?? null }, `แก้ข้อมูล ${row?.order_number || row?.customer_name || ''}`)
-    }
-    setEditCell(null)
-  }
-
-  // สั่งนอก: เก็บข้อความ + จำวันเวลาที่พิมพ์ (outsource_at) ไว้โชว์ใต้ข้อความ
-  const saveOutsourceCell = async (id: string, val: string) => {
-    const now = new Date().toISOString()
-    const updates: Partial<Entry> = { outsource: val || null, outsource_at: val ? now : null, updated_at: now } as Partial<Entry>
-    // ลบข้อความในคอลัมน์ → ล้างช่องสั่งนอกในรายการสินค้าด้วย ไม่งั้นค้างในใบปริ้นและเด้งกลับตอนบันทึกรายการรอบหน้า
-    if (!val) {
-      const items = rows.find(x => x.id === id)?.items
-      if (Array.isArray(items) && items.some(it => (it.outsource ?? '').trim())) {
-        updates.items = items.map(it => ({ ...it, outsource: '' }))
-      }
-    }
-    const { error: err } = await oeUpdate(updates).eq('id', id)
-    if (!err) {
-      const row = rows.find(x => x.id === id)
-      await syncOutsourcePO(id, row?.customer_name, row?.order_number, val, row?.items)
-      const sy = window.scrollY
-      flushSync(() => setRows(prev => prev.map(r => r.id === id ? { ...r, ...updates } as Entry : r)))
-      window.scrollTo(window.scrollX, sy)
     }
     setEditCell(null)
   }
@@ -2697,11 +2660,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       const origin = window.location.origin
       // ‼️ งานเคลม = QR ของงานเคลมเอง (?c=<id งานเคลม> แบบเดียวกับใบที่ปริ้นจากหน้าเคลม)
       //    เดิมใช้ QR แบบออเดอร์ที่ฝังเลขออเดอร์เดิม → สแกนแล้วไปเดินสถานะ/อัพรูปของออเดอร์แรก
-      qrs = await Promise.all(toPrint.map(r =>
-        QRCode.toDataURL(isClaimEntry(r)
-          ? `${origin}/scan?c=${r.claim_id}`
-          : `${origin}/scan?id=${r.id}&o=${encodeURIComponent(r.order_number || '')}`, { margin: 1, width: 240 }).catch(() => '')
-      ))
+      qrs = await Promise.all(toPrint.map(r => qrDataUrl(isClaimEntry(r)
+        ? `${origin}/scan?c=${r.claim_id}`
+        : `${origin}/scan?id=${r.id}&o=${encodeURIComponent(r.order_number || '')}`)))
     }
 
     const body = asForm
@@ -2773,6 +2734,8 @@ ${body}
   // รับข้อความจากหน้าต่างปริ้น: แก้ในใบแล้วกดปริ้น → parse รายการกลับมาบันทึกลงออเดอร์
   useEffect(() => {
     const onMsg = async (e: MessageEvent) => {
+      // รับเฉพาะจากหน้าต่างปริ้นของเว็บเราเอง (เว็บอื่นที่ถือหน้าต่างนี้อยู่ ส่งข้อความมาแก้รายการออเดอร์ไม่ได้)
+      if (e.origin !== window.location.origin) return
       const d = e.data
       if (!d || d.type !== 'donna-print-edited' || !d.id || typeof d.text !== 'string') return
       try {
@@ -2782,7 +2745,9 @@ ${body}
         const o = data.order || {}
         if (!Array.isArray(o.items) || o.items.length === 0) throw new Error('อ่านรายการจากข้อความที่แก้ไม่ได้')
         // ใบปริ้นไม่มีราคารายการ → แปลงกลับมาราคาจะหาย · ยกราคาเดิมมาให้รายการที่ลำดับ+ชนิด+ความกว้างตรงกับของเดิม
-        const { data: prev } = await supabase.from('order_entries').select('items').eq('id', d.id).maybeSingle()
+        // ‼️ อ่านของเดิมไม่สำเร็จต้องหยุด — เดิมถือว่า "ไม่มีของเดิม" แล้วบันทึกทับ = ราคารายการหายทั้งใบ
+        const { data: prev, error: prevErr } = await supabase.from('order_entries').select('items').eq('id', d.id).maybeSingle()
+        if (prevErr) throw new Error(prevErr.message)
         const oldItems: Item[] = Array.isArray(prev?.items) ? prev.items : []
         const items = (o.items as Item[]).map((it, i) => {
           const old = oldItems[i]
@@ -2950,7 +2915,7 @@ ${body}
       <div style={{ display: 'flex', gap: 10, marginBottom: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         {scope === 'orders' && ([['all', 'ทั้งหมด'], ['platform', 'งานแพลตฟอร์ม'], ['outside', 'งานนอก'], ['install', 'งานติดตั้ง'], ['claim', 'งานเคลม'], ['shipped', 'จัดส่งแล้ว'], ['cancelled', 'ยกเลิก']] as [typeof quickFilter, string][]).map(([val, label]) => {
           const on = quickFilter === val
-          const n = scopedRows.filter(r => matchQuickTab(r, val as QuickTab)).length   // ตรงกับจำนวนแถวในแท็บ (ทั้งหมด = ไม่รวมจัดส่งแล้ว/ยกเลิก)
+          const n = scopedRows.filter(r => !nonOrderIds.has(r.id) && matchQuickTab(r, val as QuickTab)).length   // ตรงกับจำนวนแถวในแท็บ (ทั้งหมด = ไม่รวมจัดส่งแล้ว/ยกเลิก) · ไม่นับใบที่ซ่อนเพราะเป็นงานวัดหน้างานในปฏิทิน (เดิมตัวเลขเกินแถวจริง)
           return (
             <button key={val} onClick={() => setQuickFilter(val)} className="ow-tab" data-active={on || undefined}>
               {label}
@@ -3216,7 +3181,7 @@ ${body}
         <div style={{ overflowX: 'auto' }}>
         {loading ? (
           <div style={{ padding: 48, textAlign: 'center', color: 'var(--ink-3)' }}>กำลังโหลด…</div>
-        ) : displayed.length === 0 ? (
+        ) : displayedFrozen.length === 0 ? (
           <div style={{ padding: 48, textAlign: 'center', color: 'var(--ink-3)' }}>
             <div style={{ fontSize: 36, marginBottom: 12 }}>📝</div>ยังไม่มีรายการ
           </div>
@@ -4653,7 +4618,7 @@ ${body}
             )}
             <button onClick={() => {
               setOpenAction(null); setActionRect(null)
-              const payload = { id: r.id, parcels: (r.shipments || []).map(s => ({ no: s.no, carrier: s.carrier, manual: true })).concat([{ no: '', carrier: '', manual: false }]) }
+              const payload = { id: r.id, orig: (r.shipments || []).map(s => s.no), parcels: (r.shipments || []).map(s => ({ no: s.no, carrier: s.carrier, manual: true })).concat([{ no: '', carrier: '', manual: false }]) }
               // ยังไม่ติดตั้ง extension → ชวนติดตั้งก่อน (กดข้ามไปกรอกเลขได้ / กดไม่เตือนอีกได้)
               if (!extReady && localStorage.getItem('donna_track_ext_dismissed') !== '1') setExtPrompt(payload)
               else setShipModal(payload)
@@ -5684,7 +5649,7 @@ ${body}
                     await syncOutsourcePO(itemsModal.id, row?.customer_name, row?.order_number, itemsOut, itemsModal.items)
                   }
                   // รูปหน้างานเก็บที่แถวงานติดตั้ง (installations.photos) ไม่ใช่ที่ออเดอร์
-                  if (itemsModal.instId) {
+                  if (itemsModal.instId && ph.isDirty()) {
                     const { error: pErr } = await instUpdate({ photos: ph.photos, updated_at: now }).eq('id', itemsModal.instId)
                     if (pErr) { setItemsModalError(photoSaveError(pErr.message)); return }
                   }

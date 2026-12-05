@@ -9,7 +9,7 @@ import NotifyBell from '@/components/NotifyBell'
 import { useEffect, useMemo, useState, Fragment } from 'react'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { isManagerLogin, claimUpdate } from '@/lib/adminActor'
 import StaffTabs from '@/components/StaffTabs'
 import { TH_MONTHS } from '@/lib/shopCalendar'
@@ -69,9 +69,10 @@ function Tile({ label, value, color }: { label: string; value: string; color: st
 }
 
 export default function StaffClaimsPage() {
-  const cached = getPageCache<ClaimRow[]>('staff:claimfault')
+  const cached = peekPageCache<ClaimRow[]>('staff:claimfault')
   const [rows, setRows] = useState<ClaimRow[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<ClaimRow[]>(cached ? null : 'staff:claimfault', c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const [person, setPerson] = useState('')          // ฟีลเตอร์เลือกดูทีละคน

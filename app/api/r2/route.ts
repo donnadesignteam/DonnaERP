@@ -30,8 +30,12 @@ export async function POST(req: Request) {
     if (body.action === 'sign') {
       const key = String(body.key || '')
       if (!key || key.includes('..')) return NextResponse.json({ error: 'key ไม่ถูกต้อง' }, { status: 400 })
+      // ไฟล์ที่เบราว์เซอร์เปิดแล้วรันสคริปต์ได้ (หน้าเว็บ/SVG/สคริปต์) ไม่รับ — กันเอาลิงก์ถังรูปร้านไปทำหน้าหลอก
+      //    รูป/คลิป/PDF/ไฟล์ไม่ระบุชนิด (octet-stream) อัปได้ตามเดิม
+      const contentType = String(body.contentType || 'image/jpeg')
+      if (/^\s*(text\/html|application\/xhtml\+xml|image\/svg\+xml|(text|application)\/(xml|javascript|ecmascript))\b/i.test(contentType)) return NextResponse.json({ error: 'ชนิดไฟล์นี้อัปไม่ได้' }, { status: 400 })
       const uploadUrl = await getSignedUrl(r2,
-        new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: String(body.contentType || 'image/jpeg') }),
+        new PutObjectCommand({ Bucket: BUCKET, Key: key, ContentType: contentType }),
         { expiresIn: 600 })
       return NextResponse.json({ uploadUrl, publicUrl: `${PUBLIC_URL}/${key}` })
     }

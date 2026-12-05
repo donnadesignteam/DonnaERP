@@ -11,6 +11,7 @@ import { rangeDays } from '@/lib/leave'
 import MyActivity from '@/components/MyActivity'
 import MyFaultClaims from '@/components/MyFaultClaims'
 import { readStaffSession } from '@/lib/staffSession'
+import { fetchByIds } from '@/lib/fetchByIds'
 
 type Leave = { filed: string | null; date: string | null; end: string | null; time: string | null; type: string | null; reason: string | null; status: string | null; supervisor: string | null }
 type Scan = { order_number: string; customer_name: string | null; status: string | null; stages: string[]; last: string | null }
@@ -306,12 +307,11 @@ export default function StaffDetailPage() {
       // เฟส 2 (ยิงพร้อมกัน): ออเดอร์ของเลขที่สแกน + เคลมที่ผูกกับออเดอร์แอดมิน + เคลมที่แอดมินคนนี้รับผิดชอบ (คอลัมน์แอดมินในหน้างานเคลม)
       const orderNums = orders.map((o) => o.order_number).filter(Boolean) as string[]
       const [scOeR, clR, clAdminR] = await Promise.all([
-        scNums.length
-          ? supabase.from('order_entries').select('order_number, customer_name, order_status').in('order_number', scNums)
-          : Promise.resolve({ data: [] as { order_number: string; customer_name: string | null; order_status: string | null }[] }),
-        orderNums.length
-          ? supabase.from('claims').select('id, original_order_number, customer_username, claim_type, status').in('original_order_number', orderNums)
-          : Promise.resolve({ data: [] as Record<string, unknown>[] }),
+        // ทีละก้อน (lib/fetchByIds.ts) — คนที่ทำงานมานานมีเลขออเดอร์เป็นพันใบ ใส่ในคำขอเดียว URL ยาวเกิน คำขอพังเงียบ
+        fetchByIds<{ order_number: string; customer_name: string | null; order_status: string | null }>(scNums, nums =>
+          supabase.from('order_entries').select('order_number, customer_name, order_status').in('order_number', nums)),
+        fetchByIds<Record<string, unknown>>(orderNums, nums =>
+          supabase.from('claims').select('id, original_order_number, customer_username, claim_type, status').in('original_order_number', nums)),
         nickname
           ? supabase.from('claims').select('id, original_order_number, customer_username, claim_type, status').eq('admin_name', nickname)
           : Promise.resolve({ data: [] as Record<string, unknown>[] }),
@@ -319,8 +319,15 @@ export default function StaffDetailPage() {
 
       // งานช่าง — ประกอบกับชื่อลูกค้า/สถานะออเดอร์
       const oeMap = new Map((scOeR.data || []).map((o) => [o.order_number, o]))
+      // จัดกลุ่มสแกนตามเลขออเดอร์ครั้งเดียว (เดิมกรองทั้งก้อนใหม่ทุกเลข = ช้ามากกับคนที่สแกนเป็นพันใบ)
+      const scansByNum = new Map<string, typeof scValid>()
+      for (const s2 of scValid) {
+        const list = scansByNum.get(s2.order_number)
+        if (list) list.push(s2)
+        else scansByNum.set(s2.order_number, [s2])
+      }
       const scans: Scan[] = scNums.map((num) => {
-        const items = scValid.filter((s2) => s2.order_number === num)
+        const items = scansByNum.get(num) ?? []
         const o = oeMap.get(num)
         return {
           order_number: num, customer_name: o?.customer_name || null,

@@ -9,6 +9,8 @@
 //   begin()  = เปิดหน้าต่าง → ตั้งรายการรูปตั้งต้น + โฟลเดอร์ไฟล์
 //   commit() = บันทึกสำเร็จ → ลบไฟล์ของรูปที่เอาออก
 //   cancel() = ปิดโดยไม่บันทึก → ลบไฟล์ที่เพิ่งอัพ (ไม่มีอะไรอ้างถึง)
+//   isDirty() = มีการเพิ่ม/ลบ/แก้คำบรรยายรูปตั้งแต่ begin() — ไม่ได้แตะรูปก็ไม่ต้องเขียนรายการรูปลงฐาน
+//               (กันเขียนทับรูปที่เครื่องอื่นเพิ่มระหว่างเปิดหน้าต่าง และกันกดบันทึกก่อนรูปเดิมโหลดเสร็จแล้วรูปหาย)
 import { useRef, useState } from 'react'
 import { compressImage, uploadPackingFile, deletePackingFile } from '@/lib/packingPhotos'
 
@@ -32,24 +34,26 @@ export function useInstallPhotos(opts?: { prefix?: string; title?: string }) {
   const folder = useRef('new')
   const added = useRef<string[]>([])
   const removed = useRef<string[]>([])
+  const dirty = useRef(false)
   const input = useRef<HTMLInputElement>(null)
 
   const begin = (list?: InstallPhoto[] | null, folderId?: string | null) => {
     setPhotos(Array.isArray(list) ? list : [])
     folder.current = folderId || `new-${Date.now()}`
-    added.current = []; removed.current = []
+    added.current = []; removed.current = []; dirty.current = false
     setOpen(false); setErr('')
   }
   const commit = () => {
     removed.current.forEach(u => { void deletePackingFile(u) })
-    added.current = []; removed.current = []
+    added.current = []; removed.current = []; dirty.current = false
     setOpen(false); setErr('')
   }
   const cancel = () => {
     added.current.forEach(u => { void deletePackingFile(u) })
-    added.current = []; removed.current = []
+    added.current = []; removed.current = []; dirty.current = false
     setOpen(false); setErr('')
   }
+  const isDirty = () => dirty.current
 
   const add = async (files: FileList | null) => {
     if (!files?.length) return
@@ -62,6 +66,7 @@ export function useInstallPhotos(opts?: { prefix?: string; title?: string }) {
         const key = `${prefix}/${folder.current}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`
         const url = await uploadPackingFile(small, key)
         added.current.push(url)
+        dirty.current = true
         list.push({ url, caption: '' })
       }
     } catch (e) {
@@ -71,11 +76,14 @@ export function useInstallPhotos(opts?: { prefix?: string; title?: string }) {
     setBusy(false)
   }
 
-  const setCaption = (i: number, v: string) => setPhotos(prev => prev.map((p, k) => k === i ? { ...p, caption: v } : p))
-  const remove = (i: number) => setPhotos(prev => {
-    if (prev[i]) removed.current.push(prev[i].url)
-    return prev.filter((_, k) => k !== i)
-  })
+  const setCaption = (i: number, v: string) => { dirty.current = true; setPhotos(prev => prev.map((p, k) => k === i ? { ...p, caption: v } : p)) }
+  const remove = (i: number) => {
+    dirty.current = true
+    setPhotos(prev => {
+      if (prev[i] && !removed.current.includes(prev[i].url)) removed.current.push(prev[i].url)
+      return prev.filter((_, k) => k !== i)
+    })
+  }
 
   // แถบสรุปในหน้าต่างหลัก — จำนวนรูป + รูปจิ๋ว + ปุ่มเปิดแผง
   const trigger = () => (
@@ -151,5 +159,5 @@ export function useInstallPhotos(opts?: { prefix?: string; title?: string }) {
     </div>
   )
 
-  return { photos, open, busy, begin, commit, cancel, trigger, panel }
+  return { photos, open, busy, begin, commit, cancel, isDirty, trigger, panel }
 }

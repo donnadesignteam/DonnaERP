@@ -2,9 +2,9 @@
 // เมนู ⋯ → ปริ้นใช้ของ = ใบรายการแบบเดียวกับใบออเดอร์ + QR · สแกน QR (หน้า /use) = จำว่าใครเอาไปใช้ แล้วแถวย้ายไปช่อง "ใช้แล้ว"
 // ‼️ แยกขาดจากสายสแกนงานผลิต: เขียนเฉพาะตาราง item_reuse — ไม่เรียก scan_advance / claim_scan_advance ไม่แตะ order_entries / claims / rail_packed
 // ตาราง: sql/create_item_reuse.sql
-import QRCode from 'qrcode'
 import { supabase } from '@/lib/supabase'
 import { formatOrderHtml, escPrintHtml, openFormPrintWindow, type PrintableOrder } from '@/lib/orderPrint'
+import { qrDataUrl } from '@/lib/qr'
 
 export type ReuseKind = 'parcel' | 'stock' | 'order'
 export type Reuse = { kind: ReuseKind; ref_id: string; used_by_code: string | null; used_by_name: string | null; used_at: string }
@@ -47,7 +47,7 @@ export const reuseWhen = (u: Reuse) => new Date(u.used_at).toLocaleString('th-TH
 export async function printReuse(o: { kind: ReuseKind; id: string; head: string; order?: PrintableOrder; text?: string }): Promise<boolean> {
   const win = window.open('', '_blank', 'width=1200,height=750')
   if (!win) return false
-  const qr = await QRCode.toDataURL(reuseQrUrl(window.location.origin, o.kind, o.id), { margin: 1, width: 240 }).catch(() => '')
+  const qr = await qrDataUrl(reuseQrUrl(window.location.origin, o.kind, o.id))
   const body = o.order ? formatOrderHtml(o.order, { noMoney: true }) : escPrintHtml(o.text ?? '')
   openFormPrintWindow([{ html: `${escPrintHtml(`ใช้ของ · ${o.head}`)}\n${body}\n\n${escPrintHtml('สแกน QR เมื่อเอาของไปใช้')}`, qr: qr || undefined }], `ใช้ของ ${o.head}`, win)
   return true

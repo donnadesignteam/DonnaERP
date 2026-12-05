@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { recordAction } from '@/lib/history'
 import { opUpdate, opInsert, opDelete } from '@/lib/historyOps'
 import { tUpdate, prevOf } from '@/lib/trackedDb'
@@ -44,11 +44,12 @@ const empty = (): Omit<PO, 'id' | 'created_at' | 'updated_at'> => ({
 
 export default function PurchaseOrdersPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<PO[]>('purchase_orders')
+  const cached = peekPageCache<PO[]>('purchase_orders')
   const [rows, setRows] = useState<PO[]>(cached ?? [])
   // แถวไม่เด้งออกจากแท็บสถานะทันที — กรองด้วย stable() แสดงผลด้วย live() (ดู lib/useStableView.ts)
   const { snapshot, stable, live } = useStableView<PO>(rows)
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<PO[]>(cached ? null : 'purchase_orders', c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [modal, setModal] = useState<{ mode: 'add' | 'edit'; data: Partial<PO> } | null>(null)
   const [saving, setSaving] = useState(false)
   const [filter, setFilter] = useState<'all' | 'รอของ' | 'ของเข้าแล้ว' | 'จัดส่งแล้ว'>('all')
@@ -64,7 +65,7 @@ export default function PurchaseOrdersPage() {
   const load = async () => {
     const { data, error: err } = await fetchAllRows<PO>(() =>
       supabase.from('purchase_orders').select('*').order('created_at', { ascending: false }).order('id', { ascending: true }))
-    if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
+    if (err) { setError(`โหลดข้อมูลไม่ได้: ${err.message}`); setLoading(false); return }   // โหลดพลาด = คงตารางเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง แล้วจำลงแคชด้วย)
     let pos = data
     // ออเดอร์ที่จัดส่งแล้ว → รายการสั่งซื้อที่ผูกกันเป็น "จัดส่งแล้ว" (ของเข้าแล้ว = ของมาถึงร้านแต่ยังไม่ส่ง ลงจากหน้าสต็อก > งานนอก)
     // (ตอนกดจัดส่งในหมวดออเดอร์เปลี่ยนให้ทันทีอยู่แล้ว — ตรงนี้ไล่เก็บใบเก่า/ใบที่เปลี่ยนสถานะจากที่อื่น)

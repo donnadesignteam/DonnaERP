@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { useInstallPhotos, photoSaveError, type InstallPhoto } from '@/components/InstallPhotos'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { HOLIDAYS } from '@/lib/holidays'
 import OrderDetailModal from '@/components/OrderDetailModal'
 import { ThemedSelect, SuggestInput } from '@/components/ItemInputs'
@@ -30,7 +30,6 @@ import { syncWorkStatus } from '@/lib/workStatusSync'
 import ProvinceSelect from '@/components/ProvinceSelect'
 import { formatOrderLines, linesToHtml, openFormPrintWindow, escPrintHtml, type PrintLine, type PrintableOrder } from '@/lib/orderPrint'
 import { feeText, itemsPreview } from '@/lib/orderMoney'
-import QRCode from 'qrcode'
 import { takeSerialNumber } from '@/lib/serialCounter'
 import { PlatformIcon } from '@/components/BrandMark'
 import CreamSelect from '@/components/CreamSelect'
@@ -42,6 +41,13 @@ import { WORK_PILL_BG, INST_PILL_BG, WORK_TYPES, WORK_TYPE_OPTIONS, ZONES, TECHS
 import { backdropClose } from '@/lib/backdrop'
 import { useResync, resyncOnReconnect } from '@/lib/useResync'
 import { changedOnly } from '@/lib/changedOnly'
+import { qrDataUrl } from '@/lib/qr'
+import { ymdLocal } from '@/lib/thaiDate'
+import { fetchByIds } from '@/lib/fetchByIds'
+
+// วันที่ (YYYY-MM-DD) ของวันนัดตามเวลาไทย — ‼️ ห้ามตัด appointment_datetime ด้วย .slice(0, 10)/.split('T')[0]
+// ฐานคืนเวลาเป็น UTC: นัดก่อน 07:00 (เช่น 06:30) จะได้ "เมื่อวาน" → เปิดฟอร์มแก้แล้วกดบันทึก วันนัดเลื่อนถอยไป 1 วัน
+const apptYmd = (s: string | null | undefined): string => (s ? ymdLocal(s) : '')
 
 
 type Installation = {
@@ -170,7 +176,7 @@ const computeRowOrder = (rows: Installation[], meta: Record<string, OrderMeta>):
     const oe = oeOf(r)
     return oe
       ? { is_urgent: oe.is_urgent, deadline: oe.deadline }
-      : { is_urgent: DONE_INST_STATUS.includes(r.installation_status), deadline: r.appointment_datetime ? r.appointment_datetime.slice(0, 10) : null }
+      : { is_urgent: DONE_INST_STATUS.includes(r.installation_status), deadline: r.appointment_datetime ? apptYmd(r.appointment_datetime) : null }
   }
   return frozen.sort((a, b) => cmpDeadlineSort(dl(a), dl(b), 'asc')).map(r => r.id)
 }
@@ -324,11 +330,12 @@ const emptyForm = (): Omit<Installation, 'id' | 'created_at' | 'updated_at' | 's
 
 export default function InstallationsPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<Installation[]>('installations')
+  const cached = peekPageCache<Installation[]>('installations')
   const [installs, setInstalls] = useState<Installation[]>(cached ?? [])
   // งานไม่หายจากปฏิทิน/รายการทันทีตอนเปลี่ยนสถานะ — กรองด้วย stable() แสดงผลด้วย live() (ดู lib/useStableView.ts)
   const { snapshot, stable, live } = useStableView<Installation>(installs)
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Installation[]>(cached ? null : 'installations', c => { setInstalls(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [fetched, setFetched] = useState(false)   // load() รอบแรกจบแล้ว (ตอนยังมีแค่แคช งานที่เพิ่งลงจากบอทอาจยังไม่อยู่ในรายการ)
   const [year, setYear] = useState(new Date().getFullYear())
   const [month, setMonth] = useState(new Date().getMonth())
@@ -379,7 +386,7 @@ export default function InstallationsPage() {
   // ตัวกรอง/เรียงที่หัวคอลัมน์ — แบบเดียวกับหมวดออเดอร์ (components/ListFilters.tsx)
   const oeOfRow = (ins: Installation) => (ins.source_order_id ? orderMeta[ins.source_order_id] : undefined)
   const filterDefs: FilterDef<Installation>[] = [
-    { id: 'days', label: 'วันผลิตที่เหลือ', kind: 'date', get: ins => oeOfRow(ins)?.deadline ?? ins.appointment_datetime?.slice(0, 10) },
+    { id: 'days', label: 'วันผลิตที่เหลือ', kind: 'date', get: ins => oeOfRow(ins)?.deadline ?? apptYmd(ins.appointment_datetime) },
     { id: 'deadline', label: 'วันที่นัดหมาย', kind: 'date', get: ins => ins.appointment_datetime },
     { id: 'work', label: 'งาน', kind: 'pick', get: ins => ins.work_type },
     { id: 'print', label: 'ปริ้น', kind: 'bool', get: ins => oeOfRow(ins)?.printed_at, yes: 'ปริ้นแล้ว', no: 'ยังไม่ปริ้น' },
@@ -440,7 +447,7 @@ export default function InstallationsPage() {
       supabase.from('installations').select('*')
         .order('appointment_datetime', { ascending: false, nullsFirst: false })   // ‼️ ยังไม่ได้นัดวัน = ท้ายรายการ (ไม่ใช่บนสุด)
         .order('id', { ascending: true }))
-    if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
+    if (err) { setError(`โหลดข้อมูลไม่ได้: ${err.message}`); setLoading(false); setFetched(true); return }   // โหลดพลาด = คงตารางเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง แล้วจำลงแคชด้วย)
     let rows = data
     // งานวัดหน้างานที่เลยวันนัดไปแล้ว → เลื่อนสถานะเป็น "วัดหน้างานแล้ว" อัตโนมัติ
     const now = Date.now()
@@ -461,12 +468,12 @@ export default function InstallationsPage() {
     // ดึงรายการสินค้าจากออเดอร์ต้นทางมาโชว์ในคอลัมน์ "รายการ"
     const orderIds = rows.map(r => r.source_order_id).filter((v): v is string => !!v)
     if (orderIds.length) {
-      const withFee = await supabase.from('order_entries')
-        .select(`${ORDER_META_COLS}, install_fee`)
-        .in('id', orderIds)
+      // ทีละก้อน (lib/fetchByIds.ts) — เดิมขอ id ทุกใบในคำขอเดียว งานสะสมเยอะแล้ว URL ยาวเกิน คำขอพังเงียบ
+      const withFee = await fetchByIds<OrderMeta>(orderIds, ids => supabase.from('order_entries')
+        .select(`${ORDER_META_COLS}, install_fee`).in('id', ids))
       // ยังไม่ได้รัน sql/add_order_fees.sql (ไม่มีคอลัมน์ install_fee) → ดึงแบบเดิม
       const oes: unknown[] | null = withFee.error
-        ? (await supabase.from('order_entries').select(ORDER_META_COLS).in('id', orderIds)).data
+        ? (await fetchByIds<OrderMeta>(orderIds, ids => supabase.from('order_entries').select(ORDER_META_COLS).in('id', ids))).data
         : withFee.data
       const map: Record<string, RawItem[]> = {}
       const metaMap: Record<string, OrderMeta> = {}
@@ -585,7 +592,7 @@ export default function InstallationsPage() {
   // ‼️ ไม่ก๊อป: Serial (รันใหม่ตอนบันทึก) · ใบออเดอร์ที่ผูกไว้ (source_order_id) · รูปหน้างาน
   const duplicateInstall = (ins: Installation) => {
     setActionMenu(null)
-    setApptDate(ins.appointment_datetime?.split('T')[0] ?? '')
+    setApptDate(apptYmd(ins.appointment_datetime))
     setApptTime(ins.appointment_datetime ? new Date(ins.appointment_datetime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '9:00')
     setParseError('')
     setNameSugOpen(false)
@@ -836,7 +843,8 @@ export default function InstallationsPage() {
     // (ช่องรายการในกล่องเพิ่ม/แก้ไข — รูปบันทึกไปกับ save() แล้ว)
     if (!itemsModal.inline) {
       const hadPhotos = !!installs.find(i => i.id === instId)?.photos?.length
-      if (ph.photos.length || hadPhotos) {
+      // ไม่ได้แตะรูป → ไม่เขียนทับ (รูปที่เครื่องอื่นเพิ่มระหว่างเปิดหน้าต่างค้างไว้จะไม่หาย)
+      if (ph.isDirty() && (ph.photos.length || hadPhotos)) {
         const { error: pErr } = await instUpdate({ photos: ph.photos, updated_at: now }).eq('id', instId)
         if (pErr) { setError(photoSaveError(pErr.message)); return false }
         setInstalls(prev => prev.map(i => i.id === instId ? { ...i, photos: ph.photos } : i))
@@ -1018,21 +1026,6 @@ export default function InstallationsPage() {
       `${checked ? 'ติ๊ก' : 'เอาติ๊กออก'}สถานะราง ${orderMeta[orderId]?.customer_name || ''}`)
   }
 
-  // สั่งนอก — ล้างข้อความ = ล้างช่องสั่งนอกในรายการสินค้าด้วย + sync ใบสั่งซื้อนอก (เหมือนหมวดออเดอร์)
-  const saveOrderOutsource = async (orderId: string, val: string) => {
-    const oe = orderMeta[orderId]
-    const now = new Date().toISOString()
-    const patch: Record<string, unknown> = { outsource: val || null, outsource_at: val ? now : null }
-    const items = orderItems[orderId]
-    if (!val && Array.isArray(items) && items.some(it => (it.outsource ?? '').trim())) {
-      const cleared = items.map(it => ({ ...it, outsource: '' }))
-      patch.items = cleared
-      setOrderItems(m => ({ ...m, [orderId]: cleared }))
-    }
-    const ok = await saveOrder(orderId, patch, `แก้สั่งนอก ${oe?.customer_name || ''}`)
-    if (ok) await syncOutsourcePO(orderId, oe?.customer_name ?? undefined, oe?.order_number ?? undefined, val, items)
-  }
-
   // แก้วัน-เวลา "งานเสร็จ" ที่ประทับไว้
   const saveDoneAt = async (orderId: string, local: string) => {
     setEditDoneAt(null)
@@ -1143,7 +1136,7 @@ export default function InstallationsPage() {
         const oe = oeOf(r)
         if (oe?.order_status === 'ยกเลิก') return 'ยกเลิก'
         if (oe?.is_urgent) return 'งานเสร็จ'
-        const due = oe?.deadline ?? (r.appointment_datetime ? r.appointment_datetime.slice(0, 10) : null)
+        const due = oe?.deadline ?? (r.appointment_datetime ? apptYmd(r.appointment_datetime) : null)
         const d = due ? daysRemaining(due) : null
         return d === null ? 'รอกำหนด' : esc(d === 0 ? 'ต้องติดตั้งวันนี้' : daysLabel(d))
       },
@@ -1204,7 +1197,7 @@ export default function InstallationsPage() {
   // ‼️ ดูค่าสด (live) — ติ๊กงานเสร็จแล้วต้องไม่ติดมาในใบปริ้น
   const dueOf = (r: Installation) => {
     const oe = r.source_order_id ? orderMeta[r.source_order_id] : undefined
-    return oe?.deadline ?? (r.appointment_datetime ? r.appointment_datetime.slice(0, 10) : null)
+    return oe?.deadline ?? (r.appointment_datetime ? apptYmd(r.appointment_datetime) : null)
   }
   const getPrintRows = (maxDays: number) => installs.map(live).filter(r => {
     if (zoneFilter.length && !zoneFilter.includes(r.install_zone)) return false
@@ -1272,7 +1265,7 @@ export default function InstallationsPage() {
         const { data } = await supabase.from('order_entries').select('*').eq('id', ins.source_order_id).maybeSingle()
         if (data) {
           body = formatOrderLines(data as PrintableOrder)
-          qr = await QRCode.toDataURL(`${window.location.origin}/scan?id=${data.id}&o=${encodeURIComponent(data.order_number || '')}`, { margin: 1, width: 240 }).catch(() => undefined)
+          qr = (await qrDataUrl(`${window.location.origin}/scan?id=${data.id}&o=${encodeURIComponent(data.order_number || '')}`)) || undefined
         }
       }
     } catch { /* โหลดออเดอร์ต้นทางไม่ได้ → ใช้ข้อมูลในแถวงานติดตั้งแทน */ }
@@ -1303,14 +1296,13 @@ export default function InstallationsPage() {
     )
   }
 
-  const prevMonth = () => { if (month === 0) { setMonth(11); setYear(y => y - 1) } else setMonth(m => m - 1) }
   // กดการ์ดนัดหมาย: งานที่มาจากหมวดออเดอร์ → เปิดรายละเอียดออเดอร์ · งานที่ลงเองในหน้านี้ (ไม่มีออเดอร์) → เปิดฟอร์มแก้ไข
   const openInstall = (ins: Installation) => {
     setDayModal(null)
     if (ins.source_order_id) { setOrderDetail(ins.source_order_id); return }
     ph.begin(ins.photos, ins.id)
     setModal({ mode: 'edit', data: { ...ins }, orig: ins })
-    setApptDate(ins.appointment_datetime?.split('T')[0] ?? '')
+    setApptDate(apptYmd(ins.appointment_datetime))
     setApptTime(ins.appointment_datetime ? new Date(ins.appointment_datetime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '9:00')
   }
   // ── ปฏิทิน: เลื่อนตามมุมมอง (เดือน/สัปดาห์/วัน) ──
@@ -1328,7 +1320,6 @@ export default function InstallationsPage() {
       ? `${st.getDate()}–${en.getDate()} ${TH_MONTHS[en.getMonth()]} ${en.getFullYear() + 543}`
       : `${st.getDate()} ${TH_MONTHS[st.getMonth()].slice(0, 3)}. – ${en.getDate()} ${TH_MONTHS[en.getMonth()].slice(0, 3)}. ${en.getFullYear() + 543}`
   })()
-  const nextMonth = () => { if (month === 11) { setMonth(0); setYear(y => y + 1) } else setMonth(m => m + 1) }
 
   // ── สรุปงานติดตั้ง: รวมงานที่ยังไม่เสร็จตั้งแต่วันนี้เป็นต้นไป จัดกลุ่มรายวัน ตามฟอร์แมตที่ทีมใช้ส่งไลน์ ──
   const buildInstallSummary = (zones: string[]): string => {
@@ -1680,7 +1671,6 @@ export default function InstallationsPage() {
             </thead>
             <tbody>
               {displayed.map(ins => {
-                const bg = rowColor(ins)
                 const oe = ins.source_order_id ? orderMeta[ins.source_order_id] : undefined
                 // ยอดที่ต้องชำระหลังติดตั้ง — สูตรเดียวกับหมวดออเดอร์
                 const autoDeposit = oe && oe.paid_amount != null && oe.price != null
@@ -1707,13 +1697,10 @@ export default function InstallationsPage() {
                     </div>
                   )
                 }
-                // เวลาที่เปลี่ยนมาเป็นสถานะนี้ (อ่านจากประวัติสถานะของใบออเดอร์)
-                const statusChangedAt = (Array.isArray(oe?.status_history) ? [...oe!.status_history!] : []).reverse()
-                  .find(h => h.status === (oe?.order_status || ''))?.at
                 // สถานะติดตั้งของใบออเดอร์ — ใบเก่าที่ติ๊ก is_dropoff ไว้ ถือว่า "ติดตั้งแล้ว"
                 const instStatusOfOrder = oe?.install_status || (oe?.is_dropoff ? 'ติดตั้งแล้ว' : '')
                 // วันผลิตที่เหลือ — นับจากวันนัดของใบออเดอร์ (deadline) เหมือนแท็บงานติดตั้งในหมวดออเดอร์
-                const dueDate = oe?.deadline ?? (ins.appointment_datetime ? ins.appointment_datetime.slice(0, 10) : null)
+                const dueDate = oe?.deadline ?? (ins.appointment_datetime ? apptYmd(ins.appointment_datetime) : null)
                 const outDays = dueDate ? daysRemaining(dueDate) : null
                 const cells: Record<string, React.ReactNode> = {
                   days: oe?.order_status === 'ยกเลิก' ? <span style={{ fontWeight: 700, color: '#C0563F' }}>ยกเลิก</span>
@@ -1745,7 +1732,7 @@ export default function InstallationsPage() {
                       const d = ins.appointment_datetime ? new Date(ins.appointment_datetime) : null
                       setEditAppt({
                         id: ins.id,
-                        date: ins.appointment_datetime?.split('T')[0] ?? '',
+                        date: apptYmd(ins.appointment_datetime),
                         time: d ? `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` : '9:00',
                       })
                     }} style={{ cursor: 'pointer' }}>
@@ -2127,7 +2114,7 @@ export default function InstallationsPage() {
               <button onClick={() => {
                 ph.begin(ins.photos, ins.id)
                 setModal({ mode: 'edit', data: { ...ins }, orig: ins })
-                setApptDate(ins.appointment_datetime?.split('T')[0] ?? '')
+                setApptDate(apptYmd(ins.appointment_datetime))
                 setApptTime(ins.appointment_datetime ? new Date(ins.appointment_datetime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '9:00')
                 setActionMenu(null)
               }}

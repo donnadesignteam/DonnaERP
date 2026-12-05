@@ -6,7 +6,7 @@ import StockReceive from '@/components/StockReceive'
 import { useState, useEffect, useRef } from 'react'
 import AnchoredMenu from '@/components/AnchoredMenu'
 import { supabase } from '@/lib/supabase'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { tInsert, tUpdate, tDelete, prevOf } from '@/lib/trackedDb'
 import { FABRIC_LOOKUP } from '@/lib/fabrics'
@@ -145,11 +145,12 @@ export default function StockPage() {
 
 function FabricStock({ tabBar }: { tabBar: React.ReactNode }) {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้ว load() ดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<StockItem[]>('stock')
+  const cached = peekPageCache<StockItem[]>('stock')
   const [items, setItems] = useState<StockItem[]>(cached ?? [])
   // แถวไม่เด้งออกจากตัวกรองตอนติ๊กรอของ/บันทึกของเข้า — กรองด้วย stable() แสดงผลด้วย live() (ดู lib/useStableView.ts)
   const { snapshot, stable, live } = useStableView<StockItem>(items)
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<StockItem[]>(cached ? null : 'stock', c => { setItems(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [modal, setModal] = useState<{ mode: 'add' | 'edit'; data: Partial<StockItem> } | null>(null)
   const [saving, setSaving] = useState(false)
   const [search, setSearch] = useState('')
@@ -175,7 +176,7 @@ function FabricStock({ tabBar }: { tabBar: React.ReactNode }) {
   const load = async () => {
     const { data, error: err } = await fetchAllRows<StockItem>(() =>
       supabase.from('stock').select('*').order('sort_order', { ascending: true, nullsFirst: false }).order('fabric_code').order('id', { ascending: true }))
-    if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
+    if (err) { setError(`โหลดข้อมูลไม่ได้: ${err.message}`); setLoading(false); return }   // โหลดพลาด = คงตารางเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง แล้วจำลงแคชด้วย)
     const rows = (data ?? []) as StockItem[]
     setPageCache('stock', rows)
     setItems(rows)
@@ -220,7 +221,7 @@ function FabricStock({ tabBar }: { tabBar: React.ReactNode }) {
     if (!modal) return
     setSaving(true)
     setError('')
-    const { fabric_code, color_name, fabric_width, fabric_type, shop_code, shop_name, roll_count, unused_rolls, in_use_rolls, status, notes } = modal.data
+    const { fabric_code, color_name, fabric_width, fabric_type, shop_code, shop_name, roll_count, unused_rolls, in_use_rolls, notes } = modal.data
     const payload = {
       fabric_code, color_name, fabric_width: fabric_width ?? null,
       fabric_type, shop_code, shop_name,

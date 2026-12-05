@@ -48,6 +48,27 @@ export async function uploadPackingFile(file: File, key: string): Promise<string
   return j.publicUrl as string
 }
 
+// ต่อ/เอา URL ออกจาก order_entries.packing_photos — อ่านค่าล่าสุดจากฐานก่อนเสมอ (เครื่องอื่นอาจเพิ่มรูประหว่างนั้น)
+// ‼️ อ่านไม่สำเร็จ (เน็ตมือถือสะดุด) ต้องหยุดแล้วโยน error — เดิมถือว่า "ยังไม่มีรูป" แล้วเขียนทับ
+//    อัปรูป 1 รูปตอนเน็ตกระตุก = รูปเก่าของออเดอร์หายหมด · ลบรูป 1 รูป = รายการรูปว่างทั้งใบ
+// edit คืน null = ไม่มีอะไรต้องเปลี่ยน (ไม่เขียน) · คืนค่า true = บันทึกแล้ว
+async function editPackingPhotos(orderId: string, edit: (cur: string[]) => string[] | null): Promise<boolean> {
+  const { data, error } = await supabase.from('order_entries').select('packing_photos').eq('id', orderId).single()
+  if (error) throw error
+  const cur: string[] = Array.isArray(data?.packing_photos) ? data.packing_photos : []
+  const next = edit(cur)
+  if (!next) return false
+  const { error: err } = await supabase.from('order_entries')
+    .update({ packing_photos: next, updated_at: new Date().toISOString() }).eq('id', orderId)
+  if (err) throw err
+  return true
+}
+export const addPackingPhotoUrl = (orderId: string, url: string) => editPackingPhotos(orderId, cur => [...cur, url])
+// คืน false = รูปนี้ไม่ได้อยู่ในใบนี้ (เครื่องอื่นลบไปก่อน / เป็นรูปของใบอื่นที่ค้างบนจอ) → ฝั่งเรียก "ห้ามลบไฟล์"
+//    กันลบไฟล์รูปของออเดอร์อื่นทิ้ง (รูปใบนั้นจะกลายเป็นลิงก์เสีย)
+export const removePackingPhotoUrl = (orderId: string, url: string) =>
+  editPackingPhotos(orderId, cur => (cur.includes(url) ? cur.filter(u => u !== url) : null))
+
 // ลบไฟล์ตามที่มาของ URL: R2 ผ่าน API (handled:true) / รูปเก่า Supabase ลบตรงจาก bucket
 // ลบไฟล์ไม่สำเร็จไม่ throw — ให้ฝั่งเรียกเอา URL ออกจากออเดอร์ต่อได้เสมอ
 export async function deletePackingFile(url: string) {

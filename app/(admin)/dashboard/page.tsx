@@ -5,15 +5,14 @@ import { useState, useEffect, useRef } from 'react'
 import { daysColor, PROD_STATUS_COLOR } from '@/lib/orderTabs'
 import { createPortal } from 'react-dom'
 import { matchSerial } from '@/lib/serialNo'
-import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { syncRows, byCreatedAsc } from '@/lib/rowCache'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { effShipping } from '@/lib/shipping'
 import { syncWorkStatus } from '@/lib/workStatusSync'
 import { useStableView } from '@/lib/useStableView'
 import { oeUpdate } from '@/lib/adminActor'
-import { todayYmd } from '@/lib/thaiDate'
+import { todayYmd, ymLocal } from '@/lib/thaiDate'
 import { PlatformIcon, CourierIcon } from '@/components/BrandMark'
 import { statusScanAt } from '@/lib/statusScanAt'
 import NotifyBell from '@/components/NotifyBell'
@@ -286,12 +285,13 @@ function OrderTable({ orders, today, onShip, onOpen }: { orders: Order[]; today:
 
 export default function DashboardPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้วดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<Order[]>('dashboard:order_entries')
+  const cached = peekPageCache<Order[]>('dashboard:order_entries')
   const [all, setAll] = useState<Order[]>(cached ?? [])
   // แถวไม่เด้งหนีตอนติ๊กจัดส่ง — กรอง/เรียงด้วย stable() แสดงผลด้วย live() (ดู lib/useStableView.ts)
   const { snapshot, stable, live } = useStableView<Order>(all)
   const [modal, setModal] = useState<ModalData>(null)
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Order[]>(cached ? null : 'dashboard:order_entries', c => { setAll(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [isDark, setIsDark] = useState(false)
   const [orderSearch, setOrderSearch] = useState('')
@@ -409,7 +409,7 @@ export default function DashboardPage() {
   const DONE_STATUSES = ['งานเสร็จ', 'จัดส่งแล้ว']
   // ออเดอร์ที่ลงเดือนนี้ (ตาม created_at)
   const monthKey = today.slice(0, 7)
-  const monthOrders = all.filter(o => o.created_at.startsWith(monthKey))
+  const monthOrders = all.filter(o => !!o.created_at && ymLocal(o.created_at) === monthKey)
 
   function effectiveISODate(o: Order): string | null {
     const isOut = OUTSIDE_PLATFORMS.includes(o.platform ?? '') || o.is_installation
@@ -492,9 +492,10 @@ export default function DashboardPage() {
     if (error) return
     try {
       await syncWorkStatus(row?.order_number, row?.customer_name, 'จัดส่งแล้ว', now)
-      const { data: r2 } = await supabase.from('order_entries').select('status_history').eq('id', id).single()
+      const { data: r2, error: hErr } = await supabase.from('order_entries').select('status_history').eq('id', id).single()
       const prev = Array.isArray(r2?.status_history) ? r2.status_history : []
-      if (!prev.length || prev[prev.length - 1]?.status !== 'จัดส่งแล้ว') {
+      // ‼️ อ่านประวัติไม่สำเร็จ = ข้ามการจด (เดิมถือว่าว่างแล้วเขียนทับ ประวัติสถานะทั้งใบหาย หน้าเช็กสถานะของลูกค้าเหลือขั้นเดียว)
+      if (!hErr && (!prev.length || prev[prev.length - 1]?.status !== 'จัดส่งแล้ว')) {
         await oeUpdate({ status_history: [...prev, { status: 'จัดส่งแล้ว', at: now, by: null }] }).eq('id', id)
       }
     } catch {}

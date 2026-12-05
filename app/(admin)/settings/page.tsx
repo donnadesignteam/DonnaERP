@@ -13,6 +13,8 @@ import { CHANGELOG } from '@/lib/changelog'
 import { readStaffSession } from '@/lib/staffSession'
 import { fetchStaffOne } from '@/lib/staffDb'
 import { clearRowCache } from '@/lib/rowCache'
+import { clearPageCache } from '@/lib/pageCache'
+import { clearDbToken } from '@/lib/supabase'
 
 const fmtChangeDate = (d: string) =>
   new Date(d).toLocaleDateString('th-TH', { day: 'numeric', month: 'long', year: 'numeric' })
@@ -45,6 +47,8 @@ export default function SettingsPage() {
   async function logout() {
     setLoggingOut(true)
     clearRowCache()   // ล้างออเดอร์ที่จำไว้ในเครื่อง (มีชื่อ/ที่อยู่/เบอร์ลูกค้า)
+    clearPageCache()
+    clearDbToken()    // ทิ้งบัตรผ่านฐานข้อมูลที่จำไว้
     try {
       await fetch('/api/logout', { method: 'POST' })
     } catch {

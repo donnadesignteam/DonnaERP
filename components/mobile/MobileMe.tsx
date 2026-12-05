@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { supabase } from '@/lib/supabase'
+import { supabase, clearDbToken } from '@/lib/supabase'
 import { clearRowCache } from '@/lib/rowCache'
+import { clearPageCache } from '@/lib/pageCache'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { fetchStaffOne, hasVacationRight, tenureDays, type Staff } from '@/lib/staffDb'
 import { LEAVE_TYPES, rangeDays, vacationMaxDays } from '@/lib/leave'
@@ -13,6 +14,7 @@ import MyActivity from '@/components/MyActivity'
 import { compressImage, uploadPackingFile } from '@/lib/packingPhotos'
 import { TH_MONTHS } from '@/lib/shopCalendar'
 import { faultShareCount, fetchMyFaultClaims, claimCost, claimShare, CLAIM_PENDING, CLAIM_REVIEW_COLOR, type ClaimFault } from '@/lib/claimFault'
+import { todayYmd, ymLocal } from '@/lib/thaiDate'
 
 // แดชบอร์ด "ของฉัน" — พนักงานที่ล็อกอินด้วยรหัสตัวเองเห็นเฉพาะข้อมูลของตัวเอง
 // เข้าจากปุ่มมุมขวาบนของหน้า /hub · ข้อมูลชุดเดียวกับหน้าเดสก์ท็อป /staff/[code] แต่ตัดส่วนของแอดมิน
@@ -30,7 +32,6 @@ const STATUS_COLOR: Record<string, string> = { 'อนุมัติ': 'var(--g
 
 const n = (v: number | null | undefined) => (v == null ? '—' : String(v))
 const fmtDate = (d: string | null) => d ? new Date(d).toLocaleDateString('th-TH', { day: '2-digit', month: 'short', year: '2-digit' }) : '—'
-const ymOf = (d: string) => d.slice(0, 7)
 
 // อายุงานแบบ "x ปี y เดือน" จากวันเริ่มงาน
 function tenure(start: string | null): string {
@@ -183,11 +184,16 @@ export default function MobileMe() {
         fetchMyFaultClaims([s.nickname, s.name].map(v => (v ?? '').trim()).filter(Boolean)),
       ])
       setClaims(cl)
-      setLeaves((lv.data ?? []).map(l => ({ date: l.leave_date, time: l.leave_time, type: l.leave_type, reason: l.reason, status: l.leave_status })))
-      // ทิ้งแถวขยะเก่าที่เก็บ URL ไว้ในช่องเลขออเดอร์ (เหมือนหน้า /staff/[code])
-      const rows = ((sc.data as ScanRow[]) ?? []).filter(x => x.order_number && !String(x.order_number).startsWith('http'))
-      setScans(rows)
-      setOrderInfo(await fetchOrderInfo(rows))
+      // ส่วนไหนโหลดพลาด → แจ้ง + คงรายการเดิมไว้ (เดิมโชว์ "ไม่มีใบลา/ไม่มีงาน" เงียบๆ เหมือนไม่มีข้อมูลจริง)
+      const failed = lv.error || sc.error
+      if (failed) setError(`โหลดข้อมูลไม่ครบ: ${failed.message}`)
+      if (!lv.error) setLeaves((lv.data ?? []).map(l => ({ date: l.leave_date, time: l.leave_time, type: l.leave_type, reason: l.reason, status: l.leave_status })))
+      if (!sc.error) {
+        // ทิ้งแถวขยะเก่าที่เก็บ URL ไว้ในช่องเลขออเดอร์ (เหมือนหน้า /staff/[code])
+        const rows = ((sc.data as ScanRow[]) ?? []).filter(x => x.order_number && !String(x.order_number).startsWith('http'))
+        setScans(rows)
+        setOrderInfo(await fetchOrderInfo(rows))
+      }
     } catch (e) {
       setError((e as { message?: string })?.message || 'โหลดข้อมูลไม่สำเร็จ')
     }
@@ -317,6 +323,8 @@ export default function MobileMe() {
 
   const logout = async () => {
     clearRowCache()   // ล้างออเดอร์ที่จำไว้ในเครื่อง (มีชื่อ/ที่อยู่/เบอร์ลูกค้า)
+    clearPageCache()
+    clearDbToken()    // ทิ้งบัตรผ่านฐานข้อมูลที่จำไว้
     await fetch('/api/logout', { method: 'POST' }).catch(() => {})
     router.replace('/login')
   }
@@ -338,8 +346,8 @@ export default function MobileMe() {
     )
   }
 
-  const thisYm = new Date().toISOString().slice(0, 7)
-  const scansThisMonth = scans.filter(s => s.scanned_at && ymOf(s.scanned_at) === thisYm).length
+  const thisYm = todayYmd().slice(0, 7)
+  const scansThisMonth = scans.filter(s => s.scanned_at && ymLocal(s.scanned_at) === thisYm).length
   const byStage = STAGE_ORDER.map(st => ({ stage: st, count: scans.filter(s => s.stage === st).length })).filter(s => s.count > 0)
   // ค้นจากเลขออเดอร์ ชื่อลูกค้า หรือขั้นตอน (พิมพ์เล็ก/ใหญ่ก็เจอ)
   const sq = scanQuery.trim().toLowerCase()

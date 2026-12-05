@@ -5,7 +5,7 @@ import { matchSerial } from '@/lib/serialNo'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { formatItemLinesGrouped, type RawItem } from '@/lib/itemFormat'
 import { PROD_STATUS_COLOR } from '@/lib/orderTabs'
 import { useStickyState, useScrollRestore, usePullToRefresh, PullIndicator, UpdatedRow, CardSkeleton, pillBtn, searchInput, clamp } from './mobileUi'
@@ -46,9 +46,11 @@ const WORKFLOW: { key: string; color: string }[] = ['รอของคืน', 
 const STATUS_COLOR = (s: string) => WORKFLOW.find(w => w.key === s)?.color ?? 'var(--ink-4)'
 
 export default function MobileClaims() {
-  const cached = getPageCache<Claim[]>('claims')
+  // ‼️ หน้ามือถือดึงแค่บางคอลัมน์ → แคชชื่อ m:… แยกจากหน้าคอม (เดิมเขียนทับชื่อเดียวกัน หน้าคอมได้แถวขาดคอลัมน์จนกว่าจะโหลดเสร็จ)
+  const cached = peekPageCache<Claim[]>('m:claims') ?? peekPageCache<Claim[]>('claims')
   const [rows, setRows] = useState<Claim[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Claim[]>(cached ? null : ['m:claims', 'claims'], c => { setRows(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
   const [tab, setTab] = useStickyState<string>('claims:tab', 'all')
@@ -69,10 +71,10 @@ export default function MobileClaims() {
     if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
     else {
       setError('')
-      setPageCache('claims', data)   // เดิมอ่าน cache อย่างเดียว ไม่เคยเขียนกลับ
+      setPageCache('m:claims', data)
       setUpdatedAt(Date.now())
+      setRows(data)   // โหลดพลาด = คงรายการเดิมไว้
     }
-    setRows(data)
     setLoading(false)
   }
   // eslint-disable-next-line react-hooks/set-state-in-effect

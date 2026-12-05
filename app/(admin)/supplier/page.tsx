@@ -3,19 +3,22 @@
 import NotifyBell from '@/components/NotifyBell'
 import { useState, useEffect } from 'react'
 import { supabase } from '@/lib/supabase'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 
 export default function SupplierPage() {
   // เปิดหน้าซ้ำ → โชว์ข้อมูลรอบก่อนทันที แล้วดึงของใหม่เบื้องหลัง (stale-while-revalidate)
-  const cached = getPageCache<any[]>('suppliers')
+  const cached = peekPageCache<any[]>('suppliers')
   const [suppliers, setSuppliers] = useState<any[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<NonNullable<typeof cached>>(cached ? null : 'suppliers', c => { setSuppliers(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
 
   useEffect(() => {
     ;(async () => {
-      const { data } = await supabase.from('suppliers').select('*').order('name')
-      setPageCache('suppliers', data ?? [])
-      setSuppliers(data ?? [])
+      const { data, error } = await supabase.from('suppliers').select('*').order('name')
+      if (!error) {   // โหลดไม่สำเร็จ → คงรายการเดิม/แคชไว้ (เดิมล้างเป็นว่างแล้วจำค่าว่างทับแคช)
+        setPageCache('suppliers', data ?? [])
+        setSuppliers(data ?? [])
+      }
       setLoading(false)
     })()
   }, [])

@@ -5,7 +5,7 @@ import { matchSerial } from '@/lib/serialNo'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { syncRows, byEntryDateDesc } from '@/lib/rowCache'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { formatItemLinesGrouped, type RawItem } from '@/lib/itemFormat'
 import { effShipping } from '@/lib/shipping'
 import { ORDER_TABS, matchQuickTab, PROD_STATUS_COLOR, effectiveDueDate, daysRemaining, daysLabel, daysColor, type QuickTab } from '@/lib/orderTabs'
@@ -39,10 +39,16 @@ type Entry = {
 
 // daysRemaining / daysLabel / daysColor / effectiveDueDate อยู่ใน lib/orderTabs.ts — ใช้ตัวเดียวกับหน้าเดสก์ท็อป
 
+const MOBILE_CACHE = 'm:order_entries'
+
 export default function MobileOrders() {
-  const cached = getPageCache<{ rows: Entry[] }>('order_entries')
+  // ‼️ หน้านี้ดึงแค่บางคอลัมน์ → เก็บแคชคนละชื่อกับหน้าคอม (order_entries = ครบทุกคอลัมน์)
+  //    เดิมเขียนทับชื่อเดียวกัน → สลับไปหน้าออเดอร์บนคอมแล้วแถวขาดคอลัมน์ (ราคา/สถานะชำระ/เลขพัสดุ) จนกว่าจะโหลดเสร็จ
+  //    อ่านของหน้าคอมได้ (คอลัมน์ครบกว่า) แต่ไม่เขียนกลับไป
+  const cached = peekPageCache<{ rows: Entry[] }>(MOBILE_CACHE) ?? peekPageCache<{ rows: Entry[] }>('order_entries')
   const [rows, setRows] = useState<Entry[]>(cached?.rows ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<{ rows: Entry[] }>(cached ? null : [MOBILE_CACHE, 'order_entries'], c => { setRows(c.rows ?? []); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [linkDone, setLinkDone] = useState<string | null>(null)
   // ลิงก์เช็คสถานะส่งลูกค้า (หน้า /t/<token> ดูได้อย่างเดียว) — มือถือเปิดเมนูแชร์ (ส่งเข้าไลน์ได้เลย) ไม่มีเมนูแชร์ = คัดลอก
@@ -75,11 +81,11 @@ export default function MobileOrders() {
     if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
     else {
       setError('')
-      // เก็บลง cache กลางด้วย (เดิมอ่านอย่างเดียว) → สลับหน้าไปมาไม่ต้องรอโหลดใหม่ทุกครั้ง
-      setPageCache('order_entries', { ...(getPageCache<{ rows: Entry[] }>('order_entries') ?? {}), rows: data })
+      // เก็บลง cache ของหน้านี้ → สลับหน้าไปมาไม่ต้องรอโหลดใหม่ทุกครั้ง
+      setPageCache(MOBILE_CACHE, { rows: data })
       setUpdatedAt(Date.now())
+      setRows(data)   // โหลดพลาด = คงรายการเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง)
     }
-    setRows(data)
     setLoading(false)
   }
   // โหลดข้อมูลตอนเปิดหน้า (แนวเดียวกับหน้าอื่นทั้งเว็บ) — setState เกิดหลัง await ไม่ได้ทำให้ render ซ้อน

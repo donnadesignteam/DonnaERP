@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { HOLIDAYS } from '@/lib/holidays'
 import { RED_ZONES, CAMPAIGNS, LEAVE_STATUS_COLOR, DAYS_TH, TH_MONTHS, ymdOf, monthCells } from '@/lib/shopCalendar'
 import { useStickyState, usePullToRefresh, useSheetBack, PullIndicator, UpdatedRow, clamp } from './mobileUi'
@@ -32,9 +32,11 @@ const coversDay = (l: Leave, ymd: string) => {
 }
 
 export default function MobileCalendar() {
-  const cached = getPageCache<Leave[]>('leave_requests')
+  // ‼️ หน้ามือถือดึงแค่บางคอลัมน์ → แคชชื่อ m:… แยกจากหน้าคอม (เดิมเขียนทับชื่อเดียวกัน หน้าคอมได้แถวขาดคอลัมน์จนกว่าจะโหลดเสร็จ)
+  const cached = peekPageCache<Leave[]>('m:leave_requests') ?? peekPageCache<Leave[]>('leave_requests')
   const [leaves, setLeaves] = useState<Leave[]>(cached ?? [])
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Leave[]>(cached ? null : ['m:leave_requests', 'leave_requests'], c => { setLeaves(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
   const today = new Date()
@@ -51,10 +53,10 @@ export default function MobileCalendar() {
     if (err) setError(`โหลดข้อมูลไม่ได้: ${err.message}`)
     else {
       setError('')
-      setPageCache('leave_requests', data)
+      setPageCache('m:leave_requests', data)
       setUpdatedAt(Date.now())
+      setLeaves(data)   // โหลดพลาด = คงรายการเดิมไว้
     }
-    setLeaves(data)
     setLoading(false)
   }
   // eslint-disable-next-line react-hooks/set-state-in-effect

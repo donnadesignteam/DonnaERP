@@ -3,6 +3,8 @@
 // ปิดแอป/เน็ตหลุดแล้วเปิดใหม่ → ยังเห็นข้อมูลล่าสุดที่โหลดไว้ (อ่านจาก localStorage)
 // RAM = เร็วสุด ไม่ต้อง parse ซ้ำ · localStorage = รอดข้ามการปิดแอป (เขียนแบบ try/catch กัน quota เต็ม)
 
+import { useLayoutEffect } from 'react'
+
 const mem = new Map<string, unknown>()
 const LS_PREFIX = 'donna_pc:'
 
@@ -45,4 +47,35 @@ export function setPageCache<T>(key: string, data: T): void {
   } catch {
     // localStorage เต็ม (quota) หรือ serialize ไม่ได้ → ข้าม ยังมีใน RAM ใช้ได้ในเซสชันนี้
   }
+}
+
+// ออกจากระบบ → ล้างข้อมูลหน้าที่จำไว้ (มีชื่อ/เบอร์ลูกค้า) ทั้งใน RAM และ localStorage — คู่กับ clearRowCache()
+export function clearPageCache(): void {
+  mem.clear()
+  if (typeof window === 'undefined') return
+  try {
+    for (let i = window.localStorage.length - 1; i >= 0; i--) {
+      const k = window.localStorage.key(i)
+      if (k?.startsWith(LS_PREFIX)) window.localStorage.removeItem(k)
+    }
+  } catch { /* เข้าถึง localStorage ไม่ได้ = ข้าม */ }
+}
+
+// ── อ่านแคชตอนเปิดหน้า โดยไม่ให้ HTML จากเซิร์ฟเวอร์ไม่ตรงกับในเครื่อง (hydration) ──
+// เซิร์ฟเวอร์ไม่มี localStorage = วาดหน้าแบบ "ยังไม่มีข้อมูล" เสมอ · ถ้าในเครื่องอ่าน localStorage ตั้งแต่ render แรกแล้วเจอข้อมูล
+// ผลจะไม่ตรงกัน → React แจ้ง hydration error แล้วทิ้ง HTML ทั้งหน้าวาดใหม่หมด (ทุกครั้งที่กดรีเฟรช/เปิดลิงก์ตรง)
+// ตอน render ใช้ peekPageCache (RAM อย่างเดียว — สลับหน้าในเว็บยังขึ้นทันทีเหมือนเดิม)
+// แล้ว useRestorePageCache เติมจาก localStorage หลัง mount (useLayoutEffect = ก่อนจอวาด ไม่กระพริบ)
+export function peekPageCache<T>(key: string): T | undefined {
+  return mem.get(key) as T | undefined
+}
+
+export function useRestorePageCache<T>(keys: string | string[] | null, apply: (data: T) => void): void {
+  useLayoutEffect(() => {
+    if (!keys) return
+    for (const k of Array.isArray(keys) ? keys : [keys]) {
+      const v = getPageCache<T>(k)
+      if (v !== undefined) { apply(v); return }
+    }
+  }, [])   // eslint-disable-line react-hooks/exhaustive-deps -- อ่านครั้งเดียวตอนเปิดหน้า
 }

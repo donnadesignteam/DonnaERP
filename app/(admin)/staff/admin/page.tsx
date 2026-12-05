@@ -8,8 +8,9 @@ import NotifyBell from '@/components/NotifyBell'
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { syncRows, byIdDesc } from '@/lib/rowCache'
+import { todayYmd, ymLocal } from '@/lib/thaiDate'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import StaffTabs from '@/components/StaffTabs'
 
 type OrderRow = {
@@ -32,7 +33,7 @@ const th: React.CSSProperties = { padding: '9px 12px', textAlign: 'left', fontSi
 const td: React.CSSProperties = { padding: '9px 12px', fontSize: 13, color: 'var(--ink)', borderBottom: '1px solid var(--border)' }
 
 const fmtBaht = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 0 }) + ' ฿'
-const thisMonth = () => new Date().toISOString().slice(0, 7)
+const thisMonth = () => todayYmd().slice(0, 7)
 
 function Tile({ label, value, sub, color }: { label: string; value: string; sub?: string; color: string }) {
   return (
@@ -60,9 +61,10 @@ function Bar({ label, value, max, valueText, sub, color }: { label: string; valu
 }
 
 export default function AdminWorkPage() {
-  const cached = getPageCache<Data>('staff:adminwork')
+  const cached = peekPageCache<Data>('staff:adminwork')
   const [data, setData] = useState<Data>(cached ?? { orders: [], claims: [] })
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<Data>(cached ? null : 'staff:adminwork', c => { setData(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
   const [error, setError] = useState('')
   const [month, setMonth] = useState(thisMonth())
 
@@ -93,13 +95,13 @@ export default function AdminWorkPage() {
 
   const months = useMemo(() => {
     const s = new Set<string>()
-    data.orders.forEach(o => o.created_at && s.add(o.created_at.slice(0, 7)))
+    data.orders.forEach(o => o.created_at && s.add(ymLocal(o.created_at)))
     s.add(thisMonth())
     return [...s].sort().reverse()
   }, [data])
 
   const view = useMemo(() => {
-    const inMonth = (iso: string | null) => !!iso && (!month || iso.startsWith(month))
+    const inMonth = (iso: string | null) => !!iso && (!month || ymLocal(iso) === month)
     const orders = data.orders.filter(o => inMonth(o.created_at))
     const claims = data.claims.filter(c => inMonth(c.created_at))
 

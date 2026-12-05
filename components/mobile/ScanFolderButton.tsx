@@ -7,16 +7,19 @@ import { supabase } from '@/lib/supabase'
 // ปุ่มสแกน QR เล็กๆ มุมขวาของช่องค้นหา (มือถือ) → สแกนแล้วเด้งเข้าโฟลเดอร์ลูกค้าของออเดอร์นั้น
 // ‼️ ไม่เกี่ยวกับหน้า /scan (ของทีมผลิต ที่สแกนแล้วเดินสถานะงาน) — อันนี้แค่ "เปิดดู" ไม่แตะข้อมูล
 
+// ถอด %xx — QR เพี้ยน (% ไม่ครบ) ต้องไม่ทำให้ตัวสแกนค้าง (decodeURIComponent โยน error)
+const safeDecode = (s: string) => { try { return decodeURIComponent(s) } catch { return s } }
+
 // QR ที่พิมพ์ติดออเดอร์ = URL .../scan?id=<id>&o=<order_number>
 function extractId(text: string): string {
   try { const u = new URL(text); const id = u.searchParams.get('id'); if (id) return id } catch {}
-  const m = String(text).match(/[?&]id=([^&\s]+)/); if (m) return decodeURIComponent(m[1])
+  const m = String(text).match(/[?&]id=([^&\s]+)/); if (m) return safeDecode(m[1])
   return ''
 }
 // ไม่มี ?o= และเป็น URL → คืนค่าว่าง (ห้ามเอา URL ทั้งอันไปค้นเป็นเลขออเดอร์)
 function extractOrder(text: string): string {
   const t = String(text).trim()
-  const m = t.match(/[?&]o=([^&\s]+)/); if (m) return decodeURIComponent(m[1])
+  const m = t.match(/[?&]o=([^&\s]+)/); if (m) return safeDecode(m[1])
   if (/^https?:\/\//i.test(t)) return ''
   return t
 }
@@ -45,6 +48,7 @@ export default function ScanFolderButton() {
   const [msg, setMsg] = useState('')
   const scannerRef = useRef<any>(null)
   const busyRef = useRef(false)
+  const navRef = useRef(false)   // กำลังเด้งไปโฟลเดอร์ (ใช้ replace แทน entry ของกล้องแล้ว ไม่ต้องถอย history)
 
   const stop = async () => {
     const s = scannerRef.current
@@ -54,13 +58,18 @@ export default function ScanFolderButton() {
 
   const close = () => { setOpen(false); setMsg(''); busyRef.current = false; stop() }
 
-  // ปุ่มย้อนกลับของ Android ต้องปิดกล้อง ไม่ใช่เด้งออกจากหน้า (แนวเดียวกับ bottom sheet หน้าอื่น)
+  // ปุ่มย้อนกลับของ Android ต้องปิดกล้อง ไม่ใช่เด้งออกจากหน้า (แนวเดียวกับ bottom sheet หน้าอื่น — useSheetBack)
   useEffect(() => {
     if (!open) return
     history.pushState({ scanner: 1 }, '')
     const onPop = () => close()
     window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      // ปิดด้วยปุ่ม "ปิด" → ถอย entry ที่ push ไว้ทิ้ง (เดิมค้างไว้ กด back ครั้งถัดไปเงียบ ต้องกด 2 ที)
+      if (!navRef.current && (history.state as { scanner?: number } | null)?.scanner) history.back()
+      navRef.current = false
+    }
   }, [open])
 
   useEffect(() => {
@@ -78,6 +87,8 @@ export default function ScanFolderButton() {
           (decoded: string) => onDecode(decoded),
           () => {}, // ละเว้น error รายเฟรม
         )
+        // ปิดหน้าต่างระหว่างรอกล้องเปิด (เช่นค้างที่ป๊อปอัปขอสิทธิ์กล้อง) → ปิดกล้องที่เพิ่งติดทิ้ง ไม่ให้เปิดค้างเบื้องหลัง
+        if (dead) { try { await html5.stop() } catch {} try { html5.clear() } catch {} }
       } catch {
         if (!dead) setMsg('เปิดกล้องไม่ได้ — ตรวจสิทธิ์กล้องของแอป/เบราว์เซอร์')
       }
@@ -97,8 +108,11 @@ export default function ScanFolderButton() {
       setMsg(`เจอออเดอร์ ${row.order_number || row.id} แต่ไม่มีชื่อลูกค้า เปิดโฟลเดอร์ไม่ได้`)
     } else {
       await stop()
+      // แทน entry ของกล้องด้วยหน้าโฟลเดอร์ → กด back จากโฟลเดอร์กลับหน้าเดิมทีเดียว (เดิม push ต่อ ต้องกด back 2 ที)
+      navRef.current = true
+      if ((history.state as { scanner?: number } | null)?.scanner) router.replace(`/m/customers?name=${encodeURIComponent(row.customer_name)}`)
+      else router.push(`/m/customers?name=${encodeURIComponent(row.customer_name)}`)
       setOpen(false)
-      router.push(`/m/customers?name=${encodeURIComponent(row.customer_name)}`)
       return
     }
     // สแกนใหม่ได้อีกครั้งหลังขึ้นข้อความ

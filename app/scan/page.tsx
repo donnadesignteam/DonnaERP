@@ -7,7 +7,7 @@ import { STAGES, stageByKey } from '@/lib/staff'
 import { readStaffSession, type StaffSession } from '@/lib/staffSession'
 import { reuseQuery } from '@/lib/reuse'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
-import { uploadPackingFile, deletePackingFile, compressImage } from '@/lib/packingPhotos'
+import { uploadPackingFile, deletePackingFile, compressImage, addPackingPhotoUrl, removePackingPhotoUrl } from '@/lib/packingPhotos'
 import { cutMeters, round2 } from '@/lib/fabricUsage'
 import { syncStockCut } from '@/lib/stockCut'
 import HubButton from '@/components/HubButton'
@@ -107,6 +107,8 @@ function ScanContent() {
   const [ready, setReady] = useState(false)
   const [phase, setPhase] = useState<Phase>('scanning')
   const [order, setOrder] = useState<any>(null)
+  // ใบที่เปิดอยู่ตอนนี้ — กันรูปของใบก่อนหน้าที่โหลดเสร็จช้า มาโผล่ในใบใหม่ (แล้วกดลบ = ลบไฟล์ของอีกใบ)
+  const photoOwnerRef = useRef<string | null>(null)
   const [msg, setMsg] = useState('')
   const [camState, setCamState] = useState<'idle' | 'starting' | 'on' | 'error'>('idle')
   const [camErr, setCamErr] = useState('')
@@ -346,7 +348,9 @@ function ScanContent() {
       setShipSaving(true)
       const now = new Date().toISOString()
       // ‼️ อ่านเลขพัสดุล่าสุดจากฐานก่อนต่อท้าย — info.existing เป็นค่าตอนสแกน QR ระหว่างนั้นถ้ามีคนใส่เลขจากหน้าเว็บ จะโดนทับหาย
-      const { data: cur } = await supabase.from(info.isClaim ? 'claims' : 'order_entries').select('shipments').eq('id', info.id).maybeSingle()
+      // อ่านไม่สำเร็จ (เน็ตสะดุด) → หยุดให้กดบันทึกใหม่ (เดิมใช้ค่าตอนสแกนแทน เลขที่คนอื่นเพิ่งใส่จะโดนทับหาย)
+      const { data: cur, error: curErr } = await supabase.from(info.isClaim ? 'claims' : 'order_entries').select('shipments').eq('id', info.id).maybeSingle()
+      if (curErr) { setShipSaving(false); setShipMsg(`บันทึกไม่สำเร็จ: ${curErr.message}`); return }
       const base: { no?: string }[] = Array.isArray(cur?.shipments) ? cur.shipments : info.existing
       const list = [
         ...base,
@@ -484,11 +488,7 @@ function ScanContent() {
       }
       const key = `${order.id}/${tag}-${Date.now()}.${ext}`
       const publicUrl = await uploadPackingFile(file, key)
-      const { data: row } = await supabase.from('order_entries').select('packing_photos').eq('id', order.id).single()
-      const cur = Array.isArray(row?.packing_photos) ? row.packing_photos : []
-      const { error: err } = await supabase.from('order_entries')
-        .update({ packing_photos: [...cur, publicUrl], updated_at: new Date().toISOString() }).eq('id', order.id)
-      if (err) throw err
+      await addPackingPhotoUrl(order.id, publicUrl)
       setUploadedCnt(c => ({ ...c, [tag]: (c[tag] || 0) + 1 }))
       setPhotos(p => [...p, publicUrl])
     } catch (e: any) {
@@ -503,23 +503,23 @@ function ScanContent() {
     if (!(await ask(order.isClaim ? 'ลบรูปนี้ออกจากงานเคลม?' : 'ลบรูปนี้ออกจากออเดอร์?', { okText: 'ลบ', danger: true }))) return
     setDelBusy(url); setUploadErr('')
     try {
-      await deletePackingFile(url)
+      // เอา URL ออกจากฐานก่อน แล้วค่อยลบไฟล์ — บันทึกพลาดไฟล์ยังอยู่ (เดิมลบไฟล์ก่อน พลาดแล้วเหลือรูปเสียค้างในรายการ)
+      // รูปไม่ได้อยู่ในใบนี้แล้ว (เครื่องอื่นลบไปก่อน) → ไม่ลบไฟล์ กันลบไฟล์ของใบอื่น
+      let had = false
       if (order.isClaim) {
         const { data: row, error: rErr } = await supabase.from('claims').select('photos').eq('id', order.id).single()
         if (rErr) throw rErr
         const cur = Array.isArray(row?.photos) ? row.photos : []
-        const { error: err } = await supabase.from('claims')
-          .update({ photos: cur.filter((x: any) => x?.url !== url) }).eq('id', order.id)
-        if (err) throw err
-        setPhotos(p => p.filter(u => u !== url))
-        setDelBusy(null)
-        return
+        had = cur.some((x: any) => x?.url === url)
+        if (had) {
+          const { error: err } = await supabase.from('claims')
+            .update({ photos: cur.filter((x: any) => x?.url !== url) }).eq('id', order.id)
+          if (err) throw err
+        }
+      } else {
+        had = await removePackingPhotoUrl(order.id, url)
       }
-      const { data: row } = await supabase.from('order_entries').select('packing_photos').eq('id', order.id).single()
-      const cur = Array.isArray(row?.packing_photos) ? row.packing_photos : []
-      const { error: err } = await supabase.from('order_entries')
-        .update({ packing_photos: cur.filter((u: string) => u !== url), updated_at: new Date().toISOString() }).eq('id', order.id)
-      if (err) throw err
+      if (had) await deletePackingFile(url)
       setPhotos(p => p.filter(u => u !== url))
     } catch (e: any) {
       setUploadErr(e?.message || String(e))
@@ -535,7 +535,7 @@ function ScanContent() {
     const stage = resolveStage(t.stageKey)
     if (!stage) { setPhase('error'); setMsg('ไม่พบแผนกของผู้ใช้ กรุณาตั้งค่าใหม่'); return null }
     if (t.stageKey === 'install') { setOrder({ order_number: 'ใบเคลม', isClaim: true }); setPhase('error'); setMsg('แผนกช่างติดตั้งสแกนได้เฉพาะใบออเดอร์งานติดตั้ง'); return null }
-    setUploadedCnt({}); setUploadErr(''); setPhotos([]); setJoinInfo(null); askJoinRef.current = false
+    setUploadedCnt({}); setUploadErr(''); setPhotos([]); photoOwnerRef.current = null; setJoinInfo(null); askJoinRef.current = false
     setPhase('working')
 
     const { data: c } = await supabase.from('claims')
@@ -554,8 +554,13 @@ function ScanContent() {
     setOrder(base)
     if (t.stageKey === 'shipped' && !(await askShip({ title: base.order_number, sub: base.customer_name, claim: true }))) return cancelShipped()
     // รูปที่อัพไว้แล้วของงานเคลม (claims.photos) — แยก query เผื่อยังไม่ได้รัน migrations/add_claim_photos.sql จะได้ไม่พังการสแกน
+    photoOwnerRef.current = cl.id
     supabase.from('claims').select('photos').eq('id', cl.id).single()
-      .then(({ data: pr }) => { if (Array.isArray(pr?.photos)) setPhotos(pr.photos.map((x: any) => x?.url).filter(Boolean)) })
+      .then(({ data: pr }) => {
+        if (photoOwnerRef.current !== cl.id || !Array.isArray(pr?.photos)) return   // สแกนใบอื่นไปแล้ว
+        const urls: string[] = pr.photos.map((x: any) => x?.url).filter(Boolean)
+        setPhotos(p => [...new Set([...urls, ...p])])   // รวมกับรูปที่เพิ่งอัประหว่างรอ
+      })
 
     const { data, error } = await supabase.rpc('claim_scan_advance', {
       p_claim_id: cl.id,
@@ -595,7 +600,7 @@ function ScanContent() {
     const stage = resolveStage(t.stageKey)
     if (!stage) { setPhase('error'); setMsg('ไม่พบแผนกของผู้ใช้ กรุณาตั้งค่าใหม่'); return null }
     if (!id && !ord) { setPhase('noorder'); setMsg(''); return null }
-    setUploadedCnt({}); setUploadErr(''); setPhotos([]); setJoinInfo(null); askJoinRef.current = false
+    setUploadedCnt({}); setUploadErr(''); setPhotos([]); photoOwnerRef.current = null; setJoinInfo(null); askJoinRef.current = false
     setPhase('working')
     // ช่างติดตั้ง: RPC แยก — เช็กว่าเป็นงานติดตั้ง แล้วตั้งสถานะติดตั้งสำเร็จ (sql/install_scan.sql)
     const advance = (orderId: string) => t.stageKey === 'install' ? supabase.rpc('install_scan_advance', {

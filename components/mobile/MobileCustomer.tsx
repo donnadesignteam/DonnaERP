@@ -9,7 +9,7 @@ import { thaiTrackStatus } from '@/lib/trackExtract'
 import { carrierTrackUrl } from '@/lib/carriers'
 import { INSTALL_STATUS_COLOR } from '@/lib/shopCalendar'
 import { usePullToRefresh, useSheetBack, PullIndicator, CardSkeleton } from './mobileUi'
-import { compressImage, uploadPackingFile, deletePackingFile } from '@/lib/packingPhotos'
+import { compressImage, uploadPackingFile, deletePackingFile, addPackingPhotoUrl, removePackingPhotoUrl } from '@/lib/packingPhotos'
 import { readStaffSession, type StaffSession } from '@/lib/staffSession'
 import { useConfirm } from '@/components/ConfirmDialog'
 import Pager from '@/components/Pager'
@@ -90,11 +90,7 @@ export default function MobileCustomer() {
       const small = await compressImage(file)
       const ext = (small.name.split('.').pop() || 'jpg').toLowerCase()
       const url = await uploadPackingFile(small, `${orderId}/me-${Date.now()}.${ext}`)
-      const { data: row } = await supabase.from('order_entries').select('packing_photos').eq('id', orderId).single()
-      const cur = Array.isArray(row?.packing_photos) ? row.packing_photos : []
-      const { error: err } = await supabase.from('order_entries')
-        .update({ packing_photos: [...cur, url], updated_at: new Date().toISOString() }).eq('id', orderId)
-      if (err) throw err
+      await addPackingPhotoUrl(orderId, url)
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, packing_photos: [...(o.packing_photos ?? []), url] } : o))
     } catch (e) {
       setPhotoErr(`เพิ่มรูปไม่สำเร็จ: ${(e as { message?: string })?.message || String(e)}`)
@@ -107,12 +103,8 @@ export default function MobileCustomer() {
     if (!(await ask('ลบรูปนี้ออกจากออเดอร์?', { okText: 'ลบ', danger: true }))) return
     setBusyPhoto(url); setPhotoErr('')
     try {
-      await deletePackingFile(url)
-      const { data: row } = await supabase.from('order_entries').select('packing_photos').eq('id', orderId).single()
-      const cur = Array.isArray(row?.packing_photos) ? row.packing_photos : []
-      const { error: err } = await supabase.from('order_entries')
-        .update({ packing_photos: cur.filter((u: string) => u !== url), updated_at: new Date().toISOString() }).eq('id', orderId)
-      if (err) throw err
+      // เอาออกจากฐานก่อน พลาดแล้วไฟล์ยังอยู่ ไม่เหลือรูปเสียค้าง · ไม่อยู่ในใบนี้แล้ว = ไม่ลบไฟล์
+      if (await removePackingPhotoUrl(orderId, url)) await deletePackingFile(url)
       setOrders(prev => prev.map(o => o.id === orderId ? { ...o, packing_photos: (o.packing_photos ?? []).filter(u => u !== url) } : o))
       setPhoto(null)
     } catch (e) {

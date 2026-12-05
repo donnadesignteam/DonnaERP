@@ -5,9 +5,10 @@ import { useState, useEffect, useMemo } from 'react'
 import { supabase } from '@/lib/supabase'
 import { syncRows, byCreatedAsc } from '@/lib/rowCache'
 import { fetchAllRows } from '@/lib/fetchAll'
-import { getPageCache, setPageCache } from '@/lib/pageCache'
+import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { PlatformIcon } from '@/components/BrandMark'
 import { KpiCard, Donut, StatusTile, TopProducts, RankList, MiniStats, DeptCards } from './report'
+import { ymLocal, ymdLocal } from '@/lib/thaiDate'
 
 type StatusEvent = { status: string; at: string; by?: string | null }
 type OrderRow = {
@@ -95,9 +96,11 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 // ---------- หน้า ----------
 
 export default function AnalyticsPage() {
-  const cached = getPageCache<AllData>('analytics:data')
+  const cached = peekPageCache<AllData>('analytics:data')
   const [data, setData] = useState<AllData>(cached ?? { orders: [], scans: [], claims: [] })
   const [loading, setLoading] = useState(!cached)
+  useRestorePageCache<AllData>(cached ? null : 'analytics:data', c => { setData(c); setLoading(false) })   // แคชใน localStorage เติมหลัง mount (lib/pageCache.ts)
+  const [loadErr, setLoadErr] = useState('')
   const [month, setMonth] = useState('') // 'YYYY-MM' — เลือกเดือนเจาะจง (ว่าง = ทั้งหมด)
 
   useEffect(() => {
@@ -112,13 +115,22 @@ export default function AnalyticsPage() {
         fetchAllRows<ScanRow>(() => supabase.from('production_scans').select('order_number,status,tech_name,scanned_at').order('scanned_at', { ascending: true }).order('id', { ascending: true })),
         fetchAllRows<ClaimRow>(() => supabase.from('claims').select('id,created_at,status,fault,refund_amount,claim_type').order('created_at', { ascending: true }).order('id', { ascending: true })),
       ])
-      const next: AllData = {
-        orders: o.data,
-        scans: s.data,
-        claims: c.data,
+      // ‼️ ส่วนไหนโหลดพลาด (เน็ตหลุดกลางทาง) → ใช้ของเดิมส่วนนั้น ไม่จำลงแคช
+      //    เดิมเอาข้อมูลครึ่งๆ กลางๆ มาคิดยอดขาย/จำนวนงานแบบเงียบๆ = ตัวเลขรายงานผิดโดยไม่มีอะไรเตือน
+      const err = o.error || s.error || c.error
+      if (err) {
+        setLoadErr(`โหลดข้อมูลไม่ครบ ตัวเลขอาจไม่ล่าสุด: ${err.message}`)
+        setData(prev => ({
+          orders: o.error ? prev.orders : o.data,
+          scans: s.error ? prev.scans : s.data,
+          claims: c.error ? prev.claims : c.data,
+        }))
+      } else {
+        const next: AllData = { orders: o.data, scans: s.data, claims: c.data }
+        setPageCache('analytics:data', next)
+        setData(next)
+        setLoadErr('')
       }
-      setPageCache('analytics:data', next)
-      setData(next)
       setLoading(false)
     })()
   }, [])
@@ -126,14 +138,14 @@ export default function AnalyticsPage() {
   // รายชื่อเดือนที่มีออเดอร์ (ใหม่ → เก่า) สำหรับ dropdown
   const monthOptions = useMemo(() => {
     const set = new Set<string>()
-    data.orders.forEach(o => { if (o.created_at) set.add(o.created_at.slice(0, 7)) })
+    data.orders.forEach(o => { if (o.created_at) set.add(ymLocal(o.created_at)) })
     return [...set].sort().reverse()
   }, [data])
 
   const stats = useMemo(() => {
     // เลือกเดือน → กรองเฉพาะเดือนนั้น, ไม่เลือก → ทั้งหมด
     const inRange = (iso: string | null | undefined) =>
-      !!iso && (!month || iso.startsWith(month))
+      !!iso && (!month || ymLocal(iso) === month)
 
     // ‼️ ใบที่ยกเลิกแล้วไม่ใช่ยอดขาย/ไม่ใช่ผลงาน — ตัดออกก่อนคิดทุกตัวเลขในหน้านี้
     // (กติกาเดียวกับหน้าภาพรวม) ไม่งั้นยอดขาย/จำนวนออเดอร์/%เคลม/สัดส่วนแพลตฟอร์ม จะบวมเกินจริง
@@ -211,7 +223,8 @@ export default function AnalyticsPage() {
 
     // ส่งตรงเวลา: จัดส่งไม่เกินวันกำหนดส่ง
     const withDeadline = shipped.filter(o => o.deadline)
-    const onTime = withDeadline.filter(o => o.shipped_at!.split('T')[0] <= o.deadline!.split('T')[0])
+    // วันที่ส่งต้องเป็นวันตามเวลาไทย (เดิมตัดจากเวลา UTC → ส่งช่วงเที่ยงคืนถึง 7 โมงเช้านับเป็นวันก่อนหน้า)
+    const onTime = withDeadline.filter(o => ymdLocal(o.shipped_at!) <= o.deadline!.split('T')[0])
 
     // --- รายเดือน 6 เดือนล่าสุด ---
     const months: { key: string; label: string }[] = []
@@ -223,10 +236,10 @@ export default function AnalyticsPage() {
         label: d.toLocaleDateString('th-TH', { month: 'short' }),
       })
     }
-    const monthOrders = months.map(m => ({ label: m.label, value: liveOrders.filter(o => o.created_at.startsWith(m.key)).length as number | null }))
+    const monthOrders = months.map(m => ({ label: m.label, value: liveOrders.filter(o => !!o.created_at && ymLocal(o.created_at) === m.key).length as number | null }))
     const monthShipDays = months.map(m => {
       const durs = liveOrders
-        .filter(o => o.shipped_at?.startsWith(m.key))
+        .filter(o => !!o.shipped_at && ymLocal(o.shipped_at) === m.key)
         .map(o => new Date(o.shipped_at!).getTime() - new Date(o.created_at).getTime())
         .filter(d => d > 0 && d <= 90 * DAY)
       const med = median(durs)
@@ -283,12 +296,13 @@ export default function AnalyticsPage() {
 
     // ══ ส่วนรายงาน (การ์ดตัวเลข / กราฟแนวโน้ม / โดนัท / สถานะ / สินค้า / ออเดอร์ล่าสุด) ══
     const ymOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-    const latest = [...liveOrders].reverse().find(o => o.created_at)?.created_at?.slice(0, 7)
+    const latestAt = [...liveOrders].reverse().find(o => o.created_at)?.created_at
+    const latest = latestAt ? ymLocal(latestAt) : ''
     const curKey = month || latest || ymOf(new Date())
     const [cy, cm] = curKey.split('-').map(Number)
     const prevKey = ymOf(new Date(cy, cm - 2, 1))
 
-    const inMonth = (o: OrderRow, key: string) => o.created_at?.startsWith(key)
+    const inMonth = (o: OrderRow, key: string) => !!o.created_at && ymLocal(o.created_at) === key
     const curOrders = liveOrders.filter(o => inMonth(o, curKey))
     const prevOrders = liveOrders.filter(o => inMonth(o, prevKey))
     const sumPrice = (arr: OrderRow[]) => arr.reduce((t, o) => t + (o.price ?? 0), 0)
@@ -302,7 +316,7 @@ export default function AnalyticsPage() {
       const prev2 = firstSeen.get(name)
       if (!prev2 || o.created_at < prev2) firstSeen.set(name, o.created_at)
     }
-    const newCustIn = (key: string) => [...firstSeen.values()].filter(t => t.startsWith(key)).length
+    const newCustIn = (key: string) => [...firstSeen.values()].filter(t => ymLocal(t) === key).length
 
     // การ์ดตัวเลข: ค่าใช้ตามช่วงที่เลือก · % เทียบเดือนก่อน (เฉพาะตอนเลือกเดือนเจาะจง)
     const scopeShipped = orders.filter(o => o.order_status === 'จัดส่งแล้ว')
@@ -457,6 +471,7 @@ export default function AnalyticsPage() {
       </div>
 
       {loading && <p style={{ color: 'var(--ink-3)', fontSize: 13 }}>กำลังโหลดข้อมูล...</p>}
+      {loadErr && <p style={{ color: 'var(--red)', fontSize: 13 }}>{loadErr}</p>}
 
       <Section n={1} title="ภาพรวม" sub={month ? `ตัวเลขของ ${stats.monthNameCur} · เทียบกับ ${stats.monthNamePrev}` : 'ตัวเลขรวมทุกเดือน — เลือกเดือนมุมขวาบนเพื่อดูการเปลี่ยนแปลงเทียบเดือนก่อน'} />
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))', gap: 12 }}>

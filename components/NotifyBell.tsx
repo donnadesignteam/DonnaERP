@@ -99,7 +99,7 @@ export function NotifyProvider({ children }: { children: React.ReactNode }) {
       supabase.from('leave_requests')
         .select('id, employee_nickname, employee_name, leave_date, leave_type, supervisor_approval, hr_approval, leave_status')
         .gte('leave_date', since)
-        .order('leave_date', { ascending: false }))
+        .order('leave_date', { ascending: false }).order('id', { ascending: false }))
     for (const l of (leaves ?? [])) {
       if (isApproved(l as never)) continue
       if (l.supervisor_approval === 'ไม่อนุมัติ' || l.hr_approval === 'ไม่อนุมัติ') continue

@@ -34,28 +34,32 @@ function openDb(): Promise<IDBDatabase | null> {
     } catch { resolve(null) }
   })
 }
+// ‼️ ปิดการเชื่อมต่อทุกครั้งที่ใช้เสร็จ — เดิมเปิดค้างทุกครั้งที่อ่าน/เขียน ทำให้ "ออกจากระบบ" ล้างแคชไม่ได้
+//    (deleteDatabase ต้องรอทุกการเชื่อมต่อปิดก่อน → ค้างจนกว่าจะปิดแอป ข้อมูลลูกค้ายังอยู่ในเครื่อง)
+const closeDb = (db: IDBDatabase) => { try { db.close() } catch { /* ปิดไปแล้ว */ } }
 async function idbGet<T>(key: string): Promise<T | undefined> {
   const db = await openDb()
   if (!db) return undefined
   return new Promise(resolve => {
     try {
       const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(key)
-      req.onsuccess = () => resolve(req.result as T | undefined)
-      req.onerror = () => resolve(undefined)
-    } catch { resolve(undefined) }
+      req.onsuccess = () => { resolve(req.result as T | undefined); closeDb(db) }
+      req.onerror = () => { resolve(undefined); closeDb(db) }
+    } catch { resolve(undefined); closeDb(db) }
   })
 }
 async function idbSet(key: string, value: unknown): Promise<void> {
   const db = await openDb()
   if (!db) return
   await new Promise<void>(resolve => {
+    const done = () => { resolve(); closeDb(db) }
     try {
       const tx = db.transaction(STORE, 'readwrite')
       tx.objectStore(STORE).put(value, key)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => resolve()
-      tx.onabort = () => resolve()
-    } catch { resolve() }
+      tx.oncomplete = done
+      tx.onerror = done
+      tx.onabort = done
+    } catch { done() }
   })
 }
 
