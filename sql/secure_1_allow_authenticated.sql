@@ -46,7 +46,8 @@ begin
     select c.oid::regclass as seq
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind = 'S'
-      and has_sequence_privilege('anon', c.oid, 'USAGE') and not has_sequence_privilege('authenticated', c.oid, 'USAGE')
+      -- case = ให้กรอง relkind ก่อนเสมอ (ไม่งั้นฐานอาจเรียกกับ index แล้ว error "is not a sequence")
+      and case when c.relkind = 'S' then has_sequence_privilege('anon', c.oid, 'USAGE') and not has_sequence_privilege('authenticated', c.oid, 'USAGE') else false end
   loop
     begin
       execute format('grant usage, select on sequence %s to authenticated', r.seq);
