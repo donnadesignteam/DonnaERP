@@ -4,6 +4,7 @@
 --    (2) ตั้ง SUPABASE_JWT_SECRET ใน Vercel (DonnaERP) + deploy แล้ว และเช็กแล้วว่าเว็บใช้บัตรผ่านได้
 --    (3) donna-rail เปลี่ยน SUPABASE_KEY เป็น service key แล้ว (ระบบนั้นอ่านออเดอร์ด้วย anon key)
 -- ย้อนกลับทันทีถ้ามีอะไรพัง: sql/secure_rollback.sql
+-- ✅ รันแล้ว 5 ธ.ค. 69 (หลังจากนี้เข้าฐานได้แค่บัตรผ่านของคนที่ล็อกอิน / service_role — สคริปต์ใน scripts/ ต้องใช้ service key)
 
 begin;
 
@@ -15,6 +16,7 @@ create table if not exists private.rls_backup (
   schemaname name, tablename name, policyname name, roles name[], privilege text,
   saved_at timestamptz not null default now()
 );
+alter table private.rls_backup enable row level security;   -- ไม่มีนโยบาย = เข้าได้แค่เจ้าของ (postgres)
 delete from private.rls_backup;    -- เก็บเฉพาะของรอบล่าสุด
 
 insert into private.rls_backup (kind, schemaname, tablename, policyname, roles)
