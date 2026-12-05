@@ -14,6 +14,7 @@ import HubButton from '@/components/HubButton'
 import PhotoViewer from '@/components/PhotoViewer'
 import { useConfirm } from '@/components/ConfirmDialog'
 import { useShipConfirm } from '@/components/ShipConfirm'
+import { isOwnSale, payOf } from '@/lib/orderMoney'
 
 const LS_KEY = 'donna-scan-tech'
 type Tech = { code: string; name: string; stageKey: string }
@@ -115,7 +116,7 @@ function ScanContent() {
   const DEMO_SHIP_CONFIRM = process.env.NODE_ENV === 'development' && sp.get('demoShipConfirm') === '1'
   useEffect(() => {
     if (!DEMO_SHIP_CONFIRM) return
-    const loop = async () => { for (let i = 0; i < 50; i++) await askShip({ title: '2609263JB77MP6', sub: 'Shopee · คุณตัวอย่าง' }) }   // กดแล้วเด้งขึ้นใหม่ ให้ดูซ้ำได้
+    const loop = async () => { for (let i = 0; i < 50; i++) await askShip({ title: '2609263JB77MP6', sub: 'งานนอก · คุณตัวอย่าง', unpaid: 2450 }) }   // กดแล้วเด้งขึ้นใหม่ ให้ดูซ้ำได้
     void loop()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [DEMO_SHIP_CONFIRM])
@@ -383,7 +384,7 @@ function ScanContent() {
 
   // ค้นออเดอร์: id ก่อน (แม่นสุด) → order_number แบบไม่สนตัวพิมพ์ → contains (เผื่อช่องว่าง/QR เก่า)
   async function findOrder(id: string, ord: string) {
-    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items'
+    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items, platform, is_installation, price, payment_status, paid_amount, deposit'
     if (id) {
       const { data } = await supabase.from('order_entries').select(cols).eq('id', id).limit(1)
       if (data && data[0]) return data[0]
@@ -615,7 +616,7 @@ function ScanContent() {
     const o = await findOrder(id, ord)
     if (!o) { setOrder({ order_number: ord || `id:${id}` }); setPhase('noorder'); return null }
     if ('__claimId' in o) return runClaimScan(t, o.__claimId)   // QR เก่าของใบเคลม → เดินสถานะงานเคลมแทน
-    if (t.stageKey === 'shipped' && !(await askShip({ title: o.order_number || o.customer_name || 'ไม่มีเลขคำสั่งซื้อ', sub: o.order_number ? o.customer_name : '' }))) return cancelShipped()
+    if (t.stageKey === 'shipped' && !(await askShip({ title: o.order_number || o.customer_name || 'ไม่มีเลขคำสั่งซื้อ', sub: o.order_number ? o.customer_name : '', unpaid: isOwnSale(o) ? payOf(o).remain : null }))) return cancelShipped()
     setOrder(o)
     setPhotos(Array.isArray(o.packing_photos) ? o.packing_photos : [])
 
