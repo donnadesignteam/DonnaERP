@@ -14,7 +14,7 @@ async function load() {
     $('status').className = st.ok ? 'ok' : 'bad'
     $('sample').textContent = JSON.stringify(st.sample || [], null, 1)
   }
-  if (s.report) $('report').textContent = `รายงานรายวัน (2 ทุ่ม): ${new Date(s.report.at).toLocaleString('th-TH')}
+  if (s.report) $('report').textContent = `รายงานรายวัน (เที่ยงคืน): ${new Date(s.report.at).toLocaleString('th-TH')}
 ${s.report.msg}`
   $('raw').textContent = Object.entries(s.raws || {}).map(([u, r]) => `${u} [${r.tab}] อ่านได้ ${r.count} ใบ\n${r.raw.slice(0, 3000)}`).join('\n\n')
 }

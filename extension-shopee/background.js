@@ -7,7 +7,7 @@ let buffer = new Map()     // orderNumber → row (รอบปัจจุบ�
 let running = false
 let sawLogin = false
 let reportFile = null      // base64 ไฟล์รายงานที่ content.js ส่งมา
-const REPORT_HOUR = 20     // โหลดรายงานรายวันหลัง 2 ทุ่ม (วันละครั้ง ลองซ้ำได้อีก 1 ครั้งถ้าพลาด)
+const REPORT_HOUR = 0      // โหลดรายงานรายวันหลังเที่ยงคืน (รอบแรกของวันใหม่) (วันละครั้ง ลองซ้ำได้อีก 1 ครั้งถ้าพลาด)
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 const cfg = async () => ({ ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) })
