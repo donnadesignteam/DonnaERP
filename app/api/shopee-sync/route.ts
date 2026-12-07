@@ -1,0 +1,138 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { supabase } from '@/lib/supabase'
+import { syncWorkStatus } from '@/lib/workStatusSync'
+import { markPOReceivedForOrders } from '@/lib/outsourceSync'
+
+// บอทดึงออเดอร์ Shopee อัตโนมัติ (extension/shopee-sync บนคอมร้านที่เปิด Seller Center ค้างไว้)
+// ส่งออเดอร์ที่อ่านได้จากหน้า Seller Center มาที่นี่ → ทำแบบเดียวกับนำเข้า excel ในหมวดออเดอร์ (OrderWorkspace savePasteRows)
+//   ใหม่ + สถานะต้องจัดส่ง/จัดส่งแล้ว/สำเร็จ → เพิ่ม (สำเร็จ = บันทึกเป็นจัดส่งแล้ว)
+//   มีแล้ว + Drop-off → ติ๊ก drop-off · มีแล้ว + สำเร็จ → ติ๊กจัดส่งแล้ว · มีแล้ว + ยกเลิก → ย้ายเข้าหมวดยกเลิก
+// กุญแจ: header x-sync-key = env SHOPEE_SYNC_KEY (≥16 ตัว, proxy.ts เปิดให้เฉพาะ route นี้) · body.dry = ดูผลเฉยๆ ไม่บันทึก
+export const dynamic = 'force-dynamic'
+
+type InRow = {
+  orderNumber: string; customerName?: string; paymentDate?: string; deadline?: string
+  price?: number; courier?: string; orderStatus?: string; isDropoff?: boolean; shippedDate?: string
+}
+type Existing = { id: string; order_number: string; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
+
+const isDelivered = (s: string) => s.includes('สำเร็จ') || s.includes('ได้รับสินค้าแล้ว')
+const isSaveable = (s: string) => !!s && (s.includes('ต้องจัดส่ง') || s.includes('จัดส่งแล้ว') || isDelivered(s))
+
+// ชุดเดียวกับ OrderWorkspace (normalizeCourier / calcShipping) — แก้ที่นั่นให้แก้ที่นี่ด้วย
+function normalizeCourier(s: string): string {
+  const t = s.trim()
+  if (t.startsWith('Standard Delivery') && t.includes('Flash Express Bulky')) return 'Flash Express Bulky'
+  if (t.startsWith('Standard Delivery') && t.includes('Flash')) return 'Flash Express'
+  if (t.startsWith('Standard Delivery')) return 'SPX Express'
+  return t
+}
+function calcShipping(deadline: string, courier: string): string {
+  if (!deadline || !courier) return '-'
+  const d = new Date(deadline)
+  d.setDate(d.getDate() - (courier.includes('Flash') ? 2 : 1))
+  let time = '13:00:00'
+  if (courier.includes('SPX Express') || courier === 'J&T Express' || courier === 'LEX TH') time = '15:00:00'
+  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()},${time}`
+}
+const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null)
+
+async function logStatus(id: string, status: string, now: string) {
+  if (status === 'จัดส่งแล้ว') await markPOReceivedForOrders([id])
+  const { data: cur, error } = await supabase.from('order_entries').select('status_history').eq('id', id).maybeSingle()
+  if (error) return
+  const prev = Array.isArray(cur?.status_history) ? cur.status_history : []
+  if (prev.length && prev[prev.length - 1]?.status === status) return
+  await supabase.from('order_entries').update({ status_history: [...prev, { status, at: now, by: 'บอท Shopee' }] }).eq('id', id)
+}
+
+export async function POST(req: NextRequest) {
+  const key = process.env.SHOPEE_SYNC_KEY
+  if (!key || key.length < 16 || req.headers.get('x-sync-key') !== key) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  }
+  const body = await req.json().catch(() => null) as { rows?: InRow[]; dry?: boolean } | null
+  const rows = (body?.rows ?? []).filter(r => r && typeof r.orderNumber === 'string' && /^[0-9A-Z]{10,20}$/.test(r.orderNumber.trim()))
+  const dry = !!body?.dry
+  if (!rows.length) return NextResponse.json({ ok: true, dry, inserted: [], dropoff: [], shipped: [], cancelled: [] })
+
+  // รวมเลขซ้ำ (หลายสินค้าในออเดอร์เดียว) — ราคาบวกกันแบบ excel
+  const byNo = new Map<string, InRow>()
+  for (const r of rows) {
+    const no = r.orderNumber.trim()
+    const p = Number(r.price) || 0
+    const had = byNo.get(no)
+    if (had) had.price = (Number(had.price) || 0) + p
+    else byNo.set(no, { ...r, orderNumber: no, price: p })
+  }
+  const nos = [...byNo.keys()]
+
+  const existing = new Map<string, Existing>()
+  for (let i = 0; i < nos.length; i += 200) {
+    const { data, error } = await supabase.from('order_entries')
+      .select('id, order_number, order_status, is_dropoff, shipped_at, customer_name, status_history')
+      .in('order_number', nos.slice(i, i + 200))
+    if (error) return NextResponse.json({ error: `อ่านฐานข้อมูลไม่สำเร็จ: ${error.message}` }, { status: 500 })
+    for (const d of (data ?? []) as Existing[]) if (!existing.has(d.order_number)) existing.set(d.order_number, d)
+  }
+
+  const now = new Date().toISOString()
+  const inserted: string[] = [], dropoff: string[] = [], shipped: string[] = [], cancelled: string[] = []
+  const insertPayload: Record<string, unknown>[] = []
+
+  for (const r of byNo.values()) {
+    const st = (r.orderStatus || '').trim()
+    const ex = existing.get(r.orderNumber)
+    const courier = normalizeCourier(r.courier || '')
+    if (!ex) {
+      if (!isSaveable(st)) continue
+      const delivered = isDelivered(st)
+      // หน้ารายการ Shopee ไม่มีวันชำระเงิน → ใบใหม่ใช้ "วันที่บอทเจอครั้งแรก" (ใบที่ต้องจัดส่งเจอภายใน 15 นาที)
+      // ใบเก่าที่ส่งแล้ว/สำเร็จแต่ไม่มีในระบบ ไม่รู้วันจริง → ข้าม ไม่ใส่วันผิด
+      if (!ymd(r.paymentDate) && (delivered || /จัดส่งแล้ว/.test(st))) continue
+      const deadline = ymd(r.deadline)
+      inserted.push(r.orderNumber)
+      insertPayload.push({
+        entry_date: ymd(r.paymentDate) || new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10),   // วันนี้ตามเวลาไทย
+        deadline,
+        shipping_datetime: deadline && courier ? calcShipping(deadline, courier) : null,
+        status: 'อยู่ในกำหนด',
+        order_number: r.orderNumber, notes: null, price: r.price || null,
+        order_status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ',
+        is_urgent: delivered,
+        shipped_at: delivered ? (r.shippedDate || now) : null,
+        is_installation: false,
+        is_dropoff: !!r.isDropoff, dropoff_at: r.isDropoff ? now : null,
+        admin_name: null, technician: null,
+        customer_name: r.customerName || null, courier: courier || null,
+        shipping_date: null, platform: 'Shopee', items: null, installation_date: null,
+        actor_code: null, actor_name: 'บอท Shopee',
+      })
+      continue
+    }
+    if (st.includes('ยกเลิก')) {
+      if (ex.order_status === 'ยกเลิก') continue
+      cancelled.push(r.orderNumber)
+      if (dry) continue
+      const { error } = await supabase.from('order_entries').update({ order_status: 'ยกเลิก', updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
+      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'ยกเลิก', now); await logStatus(ex.id, 'ยกเลิก', now) }
+      continue
+    }
+    if (r.isDropoff && !ex.is_dropoff) {
+      dropoff.push(r.orderNumber)
+      if (!dry) await supabase.from('order_entries').update({ is_dropoff: true, dropoff_at: now, updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
+    }
+    if (isDelivered(st) && ex.order_status !== 'จัดส่งแล้ว' && ex.order_status !== 'ยกเลิก') {
+      shipped.push(r.orderNumber)
+      if (dry) continue
+      const { error } = await supabase.from('order_entries').update({ order_status: 'จัดส่งแล้ว', shipped_at: r.shippedDate || ex.shipped_at || now, is_urgent: true, updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
+      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'จัดส่งแล้ว', now); await logStatus(ex.id, 'จัดส่งแล้ว', now) }
+    }
+  }
+
+  if (!dry && insertPayload.length) {
+    const { error } = await supabase.from('order_entries').insert(insertPayload)
+    if (error) return NextResponse.json({ error: `เพิ่มออเดอร์ไม่สำเร็จ: ${error.message}`, dropoff, shipped, cancelled }, { status: 500 })
+  }
+  return NextResponse.json({ ok: true, dry, seen: nos.length, inserted, dropoff, shipped, cancelled })
+}

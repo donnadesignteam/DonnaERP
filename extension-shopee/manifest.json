@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "Donna Shopee Sync",
+  "version": "1.0",
+  "description": "ดึงออเดอร์จาก Shopee Seller Center เข้า donnaweb อัตโนมัติทุก 15 นาที",
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "alarms",
+    "storage",
+    "tabs",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://seller.shopee.co.th/*",
+    "https://donna-erp.vercel.app/*",
+    "http://localhost:3000/*"
+  ],
+  "action": {
+    "default_title": "Donna Shopee Sync",
+    "default_popup": "options.html"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "https://seller.shopee.co.th/*",
+        "https://accounts.shopee.co.th/*"
+      ],
+      "js": [
+        "hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://seller.shopee.co.th/*",
+        "https://accounts.shopee.co.th/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "icons": {
+    "128": "icon.png"
+  }
+}

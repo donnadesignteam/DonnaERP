@@ -33,6 +33,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
+  // บอทดึงออเดอร์ Shopee (extension/shopee-sync บนคอมร้าน) — กุญแจ x-sync-key = env SHOPEE_SYNC_KEY · เปิดเฉพาะ /api/shopee-sync
+  const syncKey = process.env.SHOPEE_SYNC_KEY
+  if (syncKey && syncKey.length >= 16 && pathname === '/api/shopee-sync' && request.headers.get('x-sync-key') === syncKey) {
+    return NextResponse.next()
+  }
+
   const cookie = request.cookies.get(AUTH_COOKIE)?.value
   if (cookie === token) {
     // หมวดพนักงาน / วิเคราะห์ข้อมูล — เฉพาะผู้จัดการ (ดู lib/staffAuth.ts) · คนอื่นเด้งกลับหน้าภาพรวม

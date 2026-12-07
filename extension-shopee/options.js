@@ -1,0 +1,29 @@
+const F = ['server', 'key', 'every', 'user', 'pass']
+const $ = (id) => document.getElementById(id)
+async function load() {
+  const s = await chrome.storage.local.get([...F, 'dry', 'status', 'raws'])
+  $('server').value = s.server || 'https://donna-erp.vercel.app'
+  $('key').value = s.key || ''
+  $('every').value = s.every || 15
+  $('user').value = s.user || ''
+  $('pass').value = s.pass || ''
+  $('dry').checked = s.dry !== false
+  const st = s.status
+  if (st) {
+    $('status').textContent = `${new Date(st.at).toLocaleString('th-TH')}\n${st.msg}`
+    $('status').className = st.ok ? 'ok' : 'bad'
+    $('sample').textContent = JSON.stringify(st.sample || [], null, 1)
+  }
+  $('raw').textContent = Object.entries(s.raws || {}).map(([u, r]) => `${u} [${r.tab}] อ่านได้ ${r.count} ใบ\n${r.raw.slice(0, 3000)}`).join('\n\n')
+}
+$('save').onclick = async () => {
+  await chrome.storage.local.set({
+    server: $('server').value.trim(), key: $('key').value.trim(), every: Number($('every').value) || 15,
+    user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, lastLoginTry: 0,
+  })
+  await chrome.runtime.sendMessage({ type: 'reschedule' })
+  $('save').textContent = 'บันทึกแล้ว ✓'; setTimeout(() => ($('save').textContent = 'บันทึก'), 1500)
+}
+$('now').onclick = async () => { await chrome.runtime.sendMessage({ type: 'sync-now' }); $('status').textContent = 'กำลังดึง… (ประมาณ 1 นาที)' }
+chrome.storage.onChanged.addListener(load)
+load()

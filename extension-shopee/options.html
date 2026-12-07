@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>Donna Shopee Sync</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:0;padding:16px;width:420px;color:#111}
+h1{font-size:16px;margin:0 0 12px}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input[type=text],input[type=password],input[type=number]{width:100%;box-sizing:border-box;padding:7px;border:1px solid #ccc;border-radius:6px}
+.row{display:flex;gap:8px;align-items:center;margin-top:10px}
+button{padding:8px 14px;border:0;border-radius:6px;background:#111;color:#fff;cursor:pointer}
+button.sec{background:#e5e5e5;color:#111}
+#status{margin-top:14px;padding:10px;border-radius:6px;background:#f4f4f5;white-space:pre-wrap}
+.ok{border-left:4px solid #16a34a}.bad{border-left:4px solid #dc2626}
+small{color:#666}
+pre{max-height:220px;overflow:auto;background:#f4f4f5;padding:8px;font-size:11px}
+</style></head><body>
+<h1>Donna Shopee Sync</h1>
+<label>เว็บ donnaweb</label><input id="server" type="text">
+<label>กุญแจ (SHOPEE_SYNC_KEY)</label><input id="key" type="password">
+<label>ดึงทุกกี่นาที</label><input id="every" type="number" min="5">
+<div class="row"><input id="dry" type="checkbox"><span>โหมดทดลอง (อ่านแล้วบอกผล ไม่บันทึกลงเว็บ)</span></div>
+<label>Shopee บัญชีย่อย (สำหรับล็อกอินใหม่เอง) <small>· เก็บในเครื่องนี้เท่านั้น ไม่ใส่ก็ได้</small></label>
+<input id="user" type="text" placeholder="ชื่อผู้ใช้ เช่น donnadesign:bot">
+<input id="pass" type="password" placeholder="รหัสผ่าน" style="margin-top:6px">
+<div class="row"><button id="save">บันทึก</button><button id="now" class="sec">ดึงเดี๋ยวนี้</button></div>
+<div id="status">ยังไม่เคยดึง</div>
+<details><summary>ตัวอย่างออเดอร์ที่อ่านได้ / ข้อมูลดิบ</summary><pre id="sample"></pre><pre id="raw"></pre></details>
+<script src="options.js"></script>
+</body></html>
