@@ -182,8 +182,9 @@ async function doReport() {
       if (h) h.click()
       continue
     }
+    // ไล่ขึ้นเฉพาะในแถวของไฟล์นี้ (หยุดเมื่อกล่องครอบไฟล์อื่นด้วย) — กันไปกดโหลดรายงานเก่าที่พร้อมแล้ว
     for (let el = names[0], up = 0; el && up < 8; el = el.parentElement, up++) {
-      if (el.contains(top)) break
+      if (el.contains(top) || ((el.textContent || '').match(/Order\.\w+\.\d{8}_\d{8}\.xlsx/g) || []).length > 1) break
       const b = [...el.querySelectorAll('button')].find(x => btnText(x) === 'ดาวน์โหลด' && !x.disabled && visible(x))
       if (b) { b.click(); return reportStatus('กดโหลดไฟล์รายงานแล้ว') }
     }

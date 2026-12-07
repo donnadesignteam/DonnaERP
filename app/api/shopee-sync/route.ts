@@ -159,16 +159,20 @@ export async function POST(req: NextRequest) {
         customer_name: r.customerName || null, courier: courier || null,
         shipping_date: null, platform: 'Shopee', items: null, installation_date: null,
         actor_code: null, actor_name: 'บอท Shopee',
+        // ประวัติแถวแรก = บอทสร้าง → ใช้แยกว่าใบไหนวันชำระเป็น "วันที่บอทเจอ" ที่ไฟล์รายงานต้องแก้ทับ
+        status_history: [{ status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ', at: now, by: 'บอท Shopee' }],
       })
       continue
     }
-    // ไฟล์รายงานมีวันชำระจริง → แก้ทับวันที่บอทใส่ไว้ตอนเจอ
+    // ไฟล์รายงานมีวันชำระจริง → แก้ทับวันที่บอทใส่ไว้ตอนเจอ (เฉพาะใบที่บอทสร้าง — ใบที่แอดมินลง/แก้วันเองไม่ยุ่ง)
     const pay = ymd(r.paymentDate)
-    if (fromReport && pay && ex.entry_date !== pay) {
+    const botMade = Array.isArray(ex.status_history) && ex.status_history[0]?.by === 'บอท Shopee'
+    if (fromReport && pay && botMade && ex.entry_date !== pay) {
       dated.push(r.orderNumber)
       if (!dry) await supabase.from('order_entries').update({ entry_date: pay }).eq('id', ex.id)
     }
-    if (st.includes('ยกเลิก')) {
+    // "คำขอยกเลิก" = ลูกค้าขอ ร้านยังไม่อนุมัติ (ปฏิเสธได้) → ไม่นับ · ยกเลิกจริงคือ "ยกเลิกแล้ว"
+    if (st.includes('ยกเลิกแล้ว') || st === 'ยกเลิก') {
       if (ex.order_status === 'ยกเลิก') continue
       cancelled.push(r.orderNumber)
       if (dry) continue
