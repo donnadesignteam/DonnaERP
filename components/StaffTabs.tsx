@@ -11,6 +11,7 @@ const TABS = [
   { href: '/staff', label: 'ขาด ลา มาสาย', exact: true },
   { href: '/staff/admin', label: 'งานแอดมิน' },
   { href: '/staff/cutting', label: 'ยอดตัดผ้า' },
+  { href: '/staff/sewing', label: 'ยอดเย็บผ้า' },
   { href: '/staff/claims', label: 'งานเคลม', ownerOnly: true },
 ]
 
