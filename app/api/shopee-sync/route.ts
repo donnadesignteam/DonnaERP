@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
 import { syncWorkStatus } from '@/lib/workStatusSync'
 import { markPOReceivedForOrders } from '@/lib/outsourceSync'
@@ -7,6 +8,8 @@ import { markPOReceivedForOrders } from '@/lib/outsourceSync'
 // ส่งออเดอร์ที่อ่านได้จากหน้า Seller Center มาที่นี่ → ทำแบบเดียวกับนำเข้า excel ในหมวดออเดอร์ (OrderWorkspace savePasteRows)
 //   ใหม่ + สถานะต้องจัดส่ง/จัดส่งแล้ว/สำเร็จ → เพิ่ม (สำเร็จ = บันทึกเป็นจัดส่งแล้ว)
 //   มีแล้ว + Drop-off → ติ๊ก drop-off · มีแล้ว + สำเร็จ → ติ๊กจัดส่งแล้ว · มีแล้ว + ยกเลิก → ย้ายเข้าหมวดยกเลิก
+// body.xlsx (base64) = ไฟล์รายงาน "คำสั่งซื้อทั้งหมด" ที่บอทโหลดวันละครั้ง → อ่านคอลัมน์แบบเดียวกับ OrderWorkspace XLSX_COL_MAP
+//   + แก้วันชำระ (entry_date) ของใบที่มีแล้วให้ตรงไฟล์ (รอบ 15 นาทีใส่วันที่บอทเจอไว้ก่อน)
 // กุญแจ: header x-sync-key = env SHOPEE_SYNC_KEY (≥16 ตัว, proxy.ts เปิดให้เฉพาะ route นี้) · body.dry = ดูผลเฉยๆ ไม่บันทึก
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +17,7 @@ type InRow = {
   orderNumber: string; customerName?: string; paymentDate?: string; deadline?: string
   price?: number; courier?: string; orderStatus?: string; isDropoff?: boolean; shippedDate?: string
 }
-type Existing = { id: string; order_number: string; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
+type Existing = { id: string; order_number: string; entry_date: string | null; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
 
 const isDelivered = (s: string) => s.includes('สำเร็จ') || s.includes('ได้รับสินค้าแล้ว')
 const isSaveable = (s: string) => !!s && (s.includes('ต้องจัดส่ง') || s.includes('จัดส่งแล้ว') || isDelivered(s))
@@ -37,6 +40,50 @@ function calcShipping(deadline: string, courier: string): string {
 }
 const ymd = (s?: string) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : null)
 
+// วันที่ในไฟล์ Shopee: "2026-12-06 23:30" หรือ "06/12/2026 23:30" (เวลาไทย) → { date: YYYY-MM-DD, iso }
+function thaiDate(v: string): { date: string; iso: string } | null {
+  const t = (v || '').trim()
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/)
+  let y: string, mo: string, d: string, hh: string | undefined, mi: string | undefined
+  if (m) [, y, mo, d, hh, mi] = m
+  else {
+    m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:\s+(\d{1,2}):(\d{2}))?/)
+    if (!m) return null
+    ;[, d, mo, y, hh, mi] = m
+  }
+  const date = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`
+  return { date, iso: new Date(`${date}T${(hh ?? '12').padStart(2, '0')}:${mi ?? '00'}:00+07:00`).toISOString() }
+}
+const COLS: Record<string, keyof InRow> = {
+  'หมายเลขคำสั่งซื้อ': 'orderNumber', 'ชื่อผู้ใช้ (ผู้ซื้อ)': 'customerName', 'เวลาการชำระสินค้า': 'paymentDate',
+  'ตัวเลือกการจัดส่ง': 'courier', 'วันที่คาดว่าจะทำการจัดส่งสินค้า': 'deadline', 'ราคาขายสุทธิ': 'price',
+  'สถานะการสั่งซื้อ': 'orderStatus', 'วิธีการจัดส่ง': 'isDropoff', 'เวลาส่งสินค้า': 'shippedDate',
+}
+function rowsFromXlsx(b64: string): InRow[] {
+  const wb = XLSX.read(Buffer.from(b64, 'base64'), { type: 'buffer' })
+  const ws = wb.Sheets[wb.SheetNames[0]]
+  const raw = XLSX.utils.sheet_to_json<string[]>(ws, { header: 1, defval: '', raw: false }) as string[][]
+  const h = raw.findIndex(r => r.some(c => String(c).trim() === 'หมายเลขคำสั่งซื้อ'))
+  if (h < 0) throw new Error('ไฟล์รายงานไม่มีคอลัมน์ "หมายเลขคำสั่งซื้อ"')
+  const idx = raw[h].map(c => COLS[String(c).trim()])
+  const out: InRow[] = []
+  for (const r of raw.slice(h + 1)) {
+    const o: Record<string, unknown> = {}
+    idx.forEach((k, i) => { if (k) o[k] = String(r[i] ?? '').trim() })
+    if (!o.orderNumber) continue
+    out.push({
+      orderNumber: String(o.orderNumber), customerName: String(o.customerName || ''),
+      paymentDate: thaiDate(String(o.paymentDate || ''))?.date || '',
+      deadline: thaiDate(String(o.deadline || ''))?.date || '',
+      price: parseFloat(String(o.price || '0').replace(/,/g, '')) || 0,
+      courier: String(o.courier || ''), orderStatus: String(o.orderStatus || ''),
+      isDropoff: !!String(o.isDropoff || '').trim(),
+      shippedDate: thaiDate(String(o.shippedDate || ''))?.iso || '',
+    })
+  }
+  return out
+}
+
 async function logStatus(id: string, status: string, now: string) {
   if (status === 'จัดส่งแล้ว') await markPOReceivedForOrders([id])
   const { data: cur, error } = await supabase.from('order_entries').select('status_history').eq('id', id).maybeSingle()
@@ -51,10 +98,15 @@ export async function POST(req: NextRequest) {
   if (!key || key.length < 16 || req.headers.get('x-sync-key') !== key) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
-  const body = await req.json().catch(() => null) as { rows?: InRow[]; dry?: boolean } | null
-  const rows = (body?.rows ?? []).filter(r => r && typeof r.orderNumber === 'string' && /^[0-9A-Z]{10,20}$/.test(r.orderNumber.trim()))
+  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean } | null
+  const fromReport = typeof body?.xlsx === 'string' && body.xlsx.length > 0
+  let inRows: InRow[] = body?.rows ?? []
+  if (fromReport) {
+    try { inRows = rowsFromXlsx(body!.xlsx!) } catch (e) { return NextResponse.json({ error: `อ่านไฟล์รายงานไม่สำเร็จ: ${(e as Error).message}` }, { status: 400 }) }
+  }
+  const rows = inRows.filter(r => r && typeof r.orderNumber === 'string' && /^[0-9A-Z]{10,20}$/.test(r.orderNumber.trim()))
   const dry = !!body?.dry
-  if (!rows.length) return NextResponse.json({ ok: true, dry, inserted: [], dropoff: [], shipped: [], cancelled: [] })
+  if (!rows.length) return NextResponse.json({ ok: true, dry, fromReport, inserted: [], dropoff: [], shipped: [], cancelled: [], dated: [] })
 
   // รวมเลขซ้ำ (หลายสินค้าในออเดอร์เดียว) — ราคาบวกกันแบบ excel
   const byNo = new Map<string, InRow>()
@@ -70,14 +122,14 @@ export async function POST(req: NextRequest) {
   const existing = new Map<string, Existing>()
   for (let i = 0; i < nos.length; i += 200) {
     const { data, error } = await supabase.from('order_entries')
-      .select('id, order_number, order_status, is_dropoff, shipped_at, customer_name, status_history')
+      .select('id, order_number, entry_date, order_status, is_dropoff, shipped_at, customer_name, status_history')
       .in('order_number', nos.slice(i, i + 200))
     if (error) return NextResponse.json({ error: `อ่านฐานข้อมูลไม่สำเร็จ: ${error.message}` }, { status: 500 })
     for (const d of (data ?? []) as Existing[]) if (!existing.has(d.order_number)) existing.set(d.order_number, d)
   }
 
   const now = new Date().toISOString()
-  const inserted: string[] = [], dropoff: string[] = [], shipped: string[] = [], cancelled: string[] = []
+  const inserted: string[] = [], dropoff: string[] = [], shipped: string[] = [], cancelled: string[] = [], dated: string[] = []
   const insertPayload: Record<string, unknown>[] = []
 
   for (const r of byNo.values()) {
@@ -110,6 +162,12 @@ export async function POST(req: NextRequest) {
       })
       continue
     }
+    // ไฟล์รายงานมีวันชำระจริง → แก้ทับวันที่บอทใส่ไว้ตอนเจอ
+    const pay = ymd(r.paymentDate)
+    if (fromReport && pay && ex.entry_date !== pay) {
+      dated.push(r.orderNumber)
+      if (!dry) await supabase.from('order_entries').update({ entry_date: pay }).eq('id', ex.id)
+    }
     if (st.includes('ยกเลิก')) {
       if (ex.order_status === 'ยกเลิก') continue
       cancelled.push(r.orderNumber)
@@ -134,5 +192,5 @@ export async function POST(req: NextRequest) {
     const { error } = await supabase.from('order_entries').insert(insertPayload)
     if (error) return NextResponse.json({ error: `เพิ่มออเดอร์ไม่สำเร็จ: ${error.message}`, dropoff, shipped, cancelled }, { status: 500 })
   }
-  return NextResponse.json({ ok: true, dry, seen: nos.length, inserted, dropoff, shipped, cancelled })
+  return NextResponse.json({ ok: true, dry, fromReport, seen: nos.length, inserted, dropoff, shipped, cancelled, dated })
 }

@@ -1,7 +1,7 @@
 const F = ['server', 'key', 'every', 'user', 'pass']
 const $ = (id) => document.getElementById(id)
 async function load() {
-  const s = await chrome.storage.local.get([...F, 'dry', 'status', 'raws'])
+  const s = await chrome.storage.local.get([...F, 'dry', 'status', 'raws', 'report'])
   $('server').value = s.server || 'https://donna-erp.vercel.app'
   $('key').value = s.key || ''
   $('every').value = s.every || 15
@@ -14,6 +14,8 @@ async function load() {
     $('status').className = st.ok ? 'ok' : 'bad'
     $('sample').textContent = JSON.stringify(st.sample || [], null, 1)
   }
+  if (s.report) $('report').textContent = `รายงานรายวัน (2 ทุ่ม): ${new Date(s.report.at).toLocaleString('th-TH')}
+${s.report.msg}`
   $('raw').textContent = Object.entries(s.raws || {}).map(([u, r]) => `${u} [${r.tab}] อ่านได้ ${r.count} ใบ\n${r.raw.slice(0, 3000)}`).join('\n\n')
 }
 $('save').onclick = async () => {
@@ -25,5 +27,6 @@ $('save').onclick = async () => {
   $('save').textContent = 'บันทึกแล้ว ✓'; setTimeout(() => ($('save').textContent = 'บันทึก'), 1500)
 }
 $('now').onclick = async () => { await chrome.runtime.sendMessage({ type: 'sync-now' }); $('status').textContent = 'กำลังดึง… (ประมาณ 1 นาที)' }
+$('reportNow').onclick = async () => { await chrome.runtime.sendMessage({ type: 'report-now' }); $('report').textContent = 'กำลังโหลดรายงาน… (1–3 นาที)' }
 chrome.storage.onChanged.addListener(load)
 load()

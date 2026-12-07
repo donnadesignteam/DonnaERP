@@ -148,3 +148,50 @@ async function showAllToShip() {
   }
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showAllToShip); else showAllToShip()
+
+// ── รายงานรายวัน: กด "ดาวน์โหลด" (ช่วง 30 วันตามค่าตั้งต้น Shopee) → รอไฟล์พร้อม → กดโหลดในประวัติ ──
+// ไฟล์ถูกดักโดย hook.js (ไม่เซฟลงเครื่อง) แล้วส่งต่อให้ background ส่งเข้า donnaweb
+const sleep = (ms) => new Promise(r => setTimeout(r, ms))
+const visible = (el) => !!(el && el.offsetParent)
+const btnText = (b) => (b.textContent || '').trim()
+function reportStatus(msg) { chrome.runtime.sendMessage({ type: 'report-status', msg }).catch(() => {}) }
+async function doReport() {
+  window.postMessage({ __donnaQuietDl: 1 }, location.origin)
+  let top = null
+  for (let i = 0; i < 30 && !top; i++) {
+    top = [...document.querySelectorAll('button')].find(b => btnText(b) === 'ดาวน์โหลด' && visible(b) && !b.closest('.eds-modal, [class*=popover], [class*=popper]'))
+    if (!top) await sleep(1000)
+  }
+  if (!top) return reportStatus('ไม่เจอปุ่มดาวน์โหลดในหน้าคำสั่งซื้อ')
+  top.click()
+  let ok = false
+  for (let i = 0; i < 10 && !ok; i++) {
+    await sleep(1000)
+    const modal = [...document.querySelectorAll('.eds-modal, [class*=modal]')].find(m => visible(m) && /ดาวน์โหลดคำสั่งซื้อ/.test(m.textContent || ''))
+    const b = modal && [...modal.querySelectorAll('button')].find(x => btnText(x) === 'ดาวน์โหลด' && !x.disabled)
+    if (b) { b.click(); ok = true }
+  }
+  if (!ok) return reportStatus('ไม่เจอหน้าต่างเลือกช่วงเวลาดาวน์โหลด')
+  const d = new Date()
+  const today = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  for (let i = 0; i < 60; i++) {   // รอสูงสุด ~5 นาที (ปกติ ~30 วิ)
+    await sleep(5000)
+    const names = [...document.querySelectorAll('*')].filter(e => e.children.length === 0 && visible(e) && new RegExp(`^Order\.all\.\d{8}_${today}\.xlsx$`).test((e.textContent || '').trim()))
+    if (!names.length) {
+      const h = [...document.querySelectorAll('button')].find(b => btnText(b) === 'ประวัติการดาวน์โหลด' && visible(b))
+      if (h) h.click()
+      continue
+    }
+    for (let el = names[0], up = 0; el && up < 8; el = el.parentElement, up++) {
+      if (el.contains(top)) break
+      const b = [...el.querySelectorAll('button')].find(x => btnText(x) === 'ดาวน์โหลด' && !x.disabled && visible(x))
+      if (b) { b.click(); return reportStatus('กดโหลดไฟล์รายงานแล้ว') }
+    }
+  }
+  reportStatus('รอไฟล์รายงานนานเกิน 5 นาที')
+}
+chrome.runtime.onMessage.addListener((m) => { if (m && m.type === 'do-report') doReport() })
+window.addEventListener('message', (e) => {
+  if (e.source !== window || !e.data || e.data.__donnaShopee !== 2) return
+  chrome.runtime.sendMessage({ type: 'report-file', b64: e.data.b64, size: e.data.size }).catch(() => {})
+})
