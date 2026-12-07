@@ -61,13 +61,14 @@ const toPrice = (v) => {
   if (Number.isInteger(n) && n >= 1e6) n = n / 100000   // ราคาภายใน Shopee เก็บ ×100000
   return Math.round(n * 100) / 100
 }
-// ดูแค่ "ค่า" ไม่ดูชื่อช่อง (ทุกการ์ดมีช่อง dropoff_b2c:false อยู่แล้ว)
+// drop-off: dropoff_b2c=true หรือ ship_out_mode เป็น "Drop off" ล้วน
+// (ใบที่ยังไม่เลือกวิธีส่งขึ้น "Drop off / Pickup" ทุกใบ ห้ามนับ · ใบที่ส่งแล้วไม่มีช่องนี้)
 function hasDropoff(v, depth = 0) {
   if (!isObj(v) || depth > 12) return false
   for (const k in v) {
     const x = v[k]
     if (/^dropoff|drop_off/i.test(k) && x === true) return true
-    if (typeof x === 'string' && /drop[\s-]?off|ดรอปออฟ|ส่งที่จุด|จุดให้บริการ/i.test(x)) return true
+    if (k === 'ship_out_mode' && typeof x === 'string' && /^\s*drop[\s-]?off\s*$/i.test(x)) return true
     if (isObj(x) && hasDropoff(x, depth + 1)) return true
   }
   return false
