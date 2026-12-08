@@ -171,8 +171,43 @@ export function codeFromName(it: Record<string, unknown>): string | null {
 // วอลเปเปอร์ใช้รหัสสีอะไรก็ได้ (ไม่ใช่รหัสผ้า) → ห้ามเอาแคตตาล็อกผ้ามาเติม/แก้ให้
 const notFabric = (it: object) => /วอลเปเปอร์/.test(String((it as { type?: unknown }).type ?? ''))
 
+// สระ/วรรณยุกต์ไทยที่ติดมากับรหัสตอนลืมสลับแป้น ("็HB87", "ฺิBG-15")
+const THAI_MARKS = /(^|[^ก-ฮะ-๎])[ัิ-ฺ็-๎]+/g   // เฉพาะตัวที่ไม่ได้ติดพยัญชนะไทย
+export const cleanColorCode = (v: unknown): string =>
+  /[A-Za-z0-9]/.test(String(v ?? '')) ? String(v ?? '').replace(THAI_MARKS, '$1').trim() : String(v ?? '')
+
+// ข้อมูลที่หลุดผิดช่องตอนแปลงข้อความ:
+// - ช่องรหัสมีชื่อสีต่อท้าย ("HB26 ชินนาม่อน ·") → รหัสไว้ช่องรหัส ชื่อย้ายไปช่องชื่อสี
+// - ม่านตาไก่ที่ช่องสีเป็นแค่สีห่วง ("สุ่มสีสัก", "โอ๊ค") → ย้ายไปช่องสีตาไก่
+// - ช่องสีเหลือแค่ "สูงพิเศษ" ไม่มีรหัส → ย้ายไปหมายเหตุ
+export function cleanColorFields<T extends object>(it: T): T {
+  const o: Record<string, unknown> = { ...(it as Record<string, unknown>) }
+  let code = cleanColorCode(o.color_code)
+  let name = String(o.color_name ?? '').trim()
+  const m = code.match(/^([A-Za-z][A-Za-z.\s]{0,6}[\s-]?\d[\w\-/.]*)\s+(.*[ก-ฮ].*)$/)
+  if (m) {
+    code = m[1].trim()
+    if (!name) name = m[2].replace(/^สี/, '').replace(/[\s·,]+$/, '').trim()
+  }
+  if (typeof o.color_code === 'string' || code) o.color_code = code
+  if (!code && /ตาไก่/.test(String(o.type ?? ''))) {
+    const t = name.replace(/\s+/g, '')
+    if (/^(สุ่ม)?(สี)?(ตาไก่)?(สุ่ม)?(สี)?(สัก|สีก|โอ๊ค|โอ๊ก)$/.test(t) || /^(ตาไก่|สุ่ม)(สุ่ม)?(สี)?(ขาว|ดำ|เงิน)$/.test(t)) {
+      if (!String(o.eyelet_color ?? '').trim()) o.eyelet_color = /สัก|สีก/.test(t) ? 'สีสัก' : /โอ๊/.test(t) ? 'สีโอ๊ค' : /ขาว/.test(t) ? 'สีขาว' : /ดำ/.test(t) ? 'สีดำ' : 'สีเงิน'
+      name = ''
+    }
+  }
+  if (!code && /^สูงพิเศษ$/.test(name.replace(/\s+/g, ''))) {
+    o.note = [String(o.note ?? '').trim(), 'สูงพิเศษ'].filter(Boolean).join(' ')
+    name = ''
+  }
+  if (typeof o.color_name === 'string' || name) o.color_name = name
+  return o as T
+}
+
 export function applyFabricCatalog<T extends { color_code?: unknown; color_name?: unknown; fabric_type?: unknown }>(it: T): T {
   if (notFabric(it)) return it
+  it = cleanColorFields(it)
   let meta = fabricMeta(typeof it.color_code === 'string' ? it.color_code : null)
   // เบาะ/หมอน: ชื่อสีหน้าร้าน ("ขาวเทา มีtexture") ไม่ใช่ชื่อผ้าในสต็อก → ไม่เดารหัสจากชื่อ (ใส่รหัสมาเองถึงเติมให้)
   const isDecor = /^(เบาะ|หมอน)/.test(String((it as { type?: unknown }).type ?? ''))
@@ -197,6 +232,7 @@ export function fabricTypeFromCode(code: string | undefined | null): string {
 // ตอนแอดมินพิมพ์แก้ในตารางรายการ: แก้รหัสสี → เติมชื่อสี+ชนิดผ้าให้เอง · แก้ชื่อสี → เติมรหัสสี+ชนิดผ้าให้เอง
 // (เติมเฉพาะที่แคตตาล็อกรู้จัก — ชื่อกำกวมหรือรหัสที่ไม่มีในสต็อก ปล่อยตามที่พิมพ์)
 export function fillFabricOnEdit<T extends object>(it: T, key: string, val: unknown): T {
+  if (key === 'color_code') val = cleanColorCode(val)
   const next = { ...it, [key]: val } as T & Record<string, unknown>
   if (notFabric(next)) return next
   if (key === 'color_code') {
