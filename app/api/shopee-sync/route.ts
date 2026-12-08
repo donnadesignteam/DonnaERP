@@ -30,6 +30,18 @@ function normalizeCourier(s: string): string {
   if (t.startsWith('Standard Delivery')) return 'SPX Express'
   return t
 }
+// ช่องขนส่งที่เก็บลงฐาน = ชื่อเต็มแบบไฟล์ excel ของ Shopee (ออเดอร์ที่แอดมินนำเข้าเก็บแบบนี้เกือบทั้งหมด)
+// การ์ดหน้ารายการให้ชื่อย่อ → แปลงกลับเป็นชื่อเต็ม · ชื่อที่ไม่รู้จักเก็บตามเดิม
+const FULL_COURIER: Record<string, string> = {
+  'SPX Express': 'Standard Delivery - ส่งธรรมดาในประเทศ-SPX Express',
+  'Flash Express': 'Standard Delivery - ส่งธรรมดาในประเทศ-Flash Express',
+  'Flash Express Bulky': 'Standard Delivery Bulky - ส่งสินค้าขนาดใหญ่-Flash Express Bulky',
+}
+function fullCourier(s: string): string {
+  const t = s.trim()
+  if (t.startsWith('Standard Delivery')) return t
+  return FULL_COURIER[t] ?? t
+}
 function calcShipping(deadline: string, courier: string): string {
   if (!deadline || !courier) return '-'
   const d = new Date(deadline)
@@ -156,7 +168,7 @@ export async function POST(req: NextRequest) {
         is_installation: false,
         is_dropoff: !!r.isDropoff, dropoff_at: r.isDropoff ? now : null,
         admin_name: null, technician: null,
-        customer_name: r.customerName || null, courier: courier || null,
+        customer_name: r.customerName || null, courier: fullCourier(r.courier || '') || null,
         shipping_date: null, platform: 'Shopee', items: null, installation_date: null,
         actor_code: null, actor_name: 'บอท Shopee',
         // ประวัติแถวแรก = บอทสร้าง → ใช้แยกว่าใบไหนวันชำระเป็น "วันที่บอทเจอ" ที่ไฟล์รายงานต้องแก้ทับ

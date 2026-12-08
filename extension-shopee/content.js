@@ -176,7 +176,7 @@ async function doReport() {
   const today = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
   for (let i = 0; i < 60; i++) {   // รอสูงสุด ~5 นาที (ปกติ ~30 วิ)
     await sleep(5000)
-    const names = [...document.querySelectorAll('*')].filter(e => e.children.length === 0 && visible(e) && new RegExp(`^Order\.all\.\d{8}_${today}\.xlsx$`).test((e.textContent || '').trim()))
+    const names = [...document.querySelectorAll('*')].filter(e => e.children.length === 0 && visible(e) && new RegExp(`^Order\\.all\\.\\d{8}_${today}\\.xlsx$`).test((e.textContent || '').trim()))
     if (!names.length) {
       const h = [...document.querySelectorAll('button')].find(b => btnText(b) === 'ประวัติการดาวน์โหลด' && visible(b))
       if (h) h.click()
