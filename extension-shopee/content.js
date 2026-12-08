@@ -287,7 +287,8 @@ async function ttReveal(nos) {
     const eye = row && row.querySelector('svg[class*="eye_invisible"]')
     if (!eye) continue
     const nameEl = eye.closest('div.flex')?.querySelector('.line-clamp-2') || null
-    ;(eye.parentElement || eye).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    // ต้องกดที่ไอคอนลูกตาเอง (กดที่กล่องครอบไม่ทำงาน — ทดสอบ 8 ธ.ค. 69)
+    eye.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     for (let i = 0; i < 20; i++) {
       await sleep(250)
       const t = (nameEl?.textContent || '').trim()

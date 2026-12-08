@@ -92,7 +92,9 @@ async function fillTtNames(c, tab, rows) {
   const keep = Object.entries({ ...ttNames, ...names }).slice(-300)
   await chrome.storage.local.set({ ttNames: Object.fromEntries(keep) })
   for (const r of rows) if (!r.customerName && names[r.orderNumber]) r.customerName = names[r.orderNumber]
-  return Object.keys(names).length
+  const got = Object.keys(names).length
+  if (got < nos.length) await setStatus({ ttRevealMiss: nos.filter(n => !names[n]) })
+  return got - nos.length   // ติดลบ = กดดูชื่อไม่สำเร็จบางใบ
 }
 
 async function runSync() {
@@ -139,8 +141,12 @@ async function runSync() {
       if (!got.length) { msgs.push(`${x.label}: ไม่เจอออเดอร์ในหน้า (ยังไม่มีออเดอร์ / หน้าโหลดไม่ทัน / เว็บเปลี่ยนรูปแบบข้อมูล)`); continue }
       try {
         if (x.platform === 'Tiktok') {
-          const n = await fillTtNames(c, tab, got).catch(() => 0)
-          if (n) msgs.push(`TikTok: ดูชื่อผู้ซื้อใบใหม่ ${n} ใบ`)
+          const { ttNames: before = {} } = await chrome.storage.local.get('ttNames')
+          const d = await fillTtNames(c, tab, got).catch(e => { msgs.push('TikTok: ดูชื่อผู้ซื้อสะดุด ' + (e && e.message || e)); return 0 })
+          const { ttNames: after = {} } = await chrome.storage.local.get('ttNames')
+          const n = Object.keys(after).length - Object.keys(before).length
+          if (n > 0) msgs.push(`TikTok: ดูชื่อผู้ซื้อใบใหม่ ${n} ใบ`)
+          if (d < 0) msgs.push(`TikTok: ดูชื่อไม่สำเร็จ ${-d} ใบ (เว้นชื่อว่าง)`)
         }
         const r = await postRows(c, x.platform, got, x.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!x.dry
