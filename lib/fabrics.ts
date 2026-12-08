@@ -30,7 +30,7 @@ export const FABRIC_LOOKUP: Record<string, FabricMeta> = {
   'DS08': { color_name: 'Clear Off White', fabric_width: 3.00, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '', shop_name: 'CT store' },
   'DS09': { color_name: 'raindrop off white', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '', shop_name: 'CT store' },
   'DS091': { color_name: 'raindrop off white', fabric_width: 2.80, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '', shop_name: 'CT store' },
-  'AB21': { color_name: 'โปร่งเรียบหนา Mid-modern', fabric_width: 2.80, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: 'AB21', shop_name: 'จิงจิง' },
+  'AB21': { color_name: 'โปร่งเรียบหนา Mid-modern', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: 'AB21', shop_name: 'จิงจิง' },
   'AB22': { color_name: 'โปร่งเรียบหนาพิเศษ Richy', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: 'AB22', shop_name: 'จิงจิง' },
   'AB58': { color_name: 'โปร่งลาย Linen', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: 'AB58', shop_name: 'จิงจิง' },
   'AB41': { color_name: 'โปร่งหนา Butter Cup linen Pie', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: 'AB41', shop_name: 'จิงจิง' },

@@ -44,8 +44,8 @@ export function fabricWidthOf(it: It): { fw: number; guess: boolean } {
     if (m?.fabric_width) return { fw: m.fabric_width, guess: false }
   }
   // ไม่มีรหัส/ชื่อสีตรงๆ → หาชื่อรุ่นผ้าที่แอดมินเขียนปนในชื่อรายการ (user ส่งใบออเดอร์ให้ดู 8 ธ.ค. 69)
-  //   ช่องรุ่น (model) "mid-modern" + ประเภท "ผ้าโปร่ง" ไม่มีรหัสสี = AB21 · richy = AB22 · linen pie = AB41 · โปร่งลายเรียบขาวนวล/ขาวสว่าง = DS13/DS14
-  const text = [it.type, (it as Record<string, unknown>).model, it.color_name, it.color_desc, it.note].map(v => String(v ?? '')).join(' ').toLowerCase().replace(/[\s\-_]+/g, '')
+  //   ช่องรุ่น (model) "mid-modern" + ประเภท "ผ้าโปร่ง" ไม่มีรหัสสี = AB21 (หน้า 3.20) · richy = AB22 · linen pie = AB41 · โปร่งลายเรียบขาวนวล/ขาวสว่าง = DS13/DS14
+  const text = [it.type, (it as Record<string, unknown>).model, (it as Record<string, unknown>).fabric_type, it.color_name, it.color_desc, it.note].map(v => String(v ?? '')).join(' ').toLowerCase().replace(/[\s\-_]+/g, '')
   for (const [re, w] of TEXT_WIDTH) if (re.test(text)) return { fw: w, guess: false }
   // รหัสผ้าที่พิมพ์ปนในชื่อรายการ เช่น "ม่านจีบ 1จีบ ตะขอยาว HB24 White Cream"
   for (const tok of String(it.type ?? '').toUpperCase().match(/[A-Z]{1,4}-?\d{1,4}(-\d+)?/g) ?? []) {
@@ -55,10 +55,11 @@ export function fabricWidthOf(it: It): { fw: number; guess: boolean } {
   return { fw: DEFAULT_FW, guess: true }
 }
 const TEXT_WIDTH: [RegExp, number][] = [
-  [/midmodern/, 2.8],
+  [/midmodern/, 3.2],   // user 8 ธ.ค. 69: mid-modern หน้า 3.20
   [/richy/, 3.2],
   [/linenpie|ลินินพาย/, 3.2],
   [/เรียบ(ขาว)?(นวล|สว่าง)/, 3.2],
+  [/ลินิน|linen/, 2.8],  // ลินินร้าน (01/02/03/05 ไม้อ่อน/ครีม) หน้า 2.80 — ไว้ท้ายสุด (Linen Pie/HB87/SHB97 เจอก่อนจากรหัส/กฎบน)
 ]
 
 // ขนาดในออเดอร์เป็นเมตร (1.50) — กันพิมพ์เป็น ซม. (150) มา
