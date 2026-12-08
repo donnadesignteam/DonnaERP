@@ -66,11 +66,11 @@ async function withRealMeters(rows: CutScan[]): Promise<CutScan[]> {
   const ordNos = nos.filter(n => !n.startsWith('claim:') && !n.startsWith('id:'))
   const claimIds = nos.filter(n => n.startsWith('claim:')).map(n => n.slice(6))
   const [ord, cl] = await Promise.all([
-    fetchByIds<{ order_number: string; items: unknown }>(ordNos, c => supabase.from('order_entries').select('order_number, items').in('order_number', c)),
+    fetchByIds<{ order_number: string; items: unknown; notes: string | null }>(ordNos, c => supabase.from('order_entries').select('order_number, items, notes').in('order_number', c)),
     fetchByIds<{ id: string; items: unknown }>(claimIds, c => supabase.from('claims').select('id, items').in('id', c)),
   ])
-  const items = new Map<string, { items: unknown; claim: boolean }>()
-  for (const o of ord.data) if (!items.has(o.order_number)) items.set(o.order_number, { items: o.items, claim: false })
+  const items = new Map<string, { items: unknown; claim: boolean; notes?: string | null }>()
+  for (const o of ord.data) if (!items.has(o.order_number)) items.set(o.order_number, { items: o.items, claim: false, notes: o.notes })
   for (const c of cl.data) items.set(`claim:${c.id}`, { items: c.items, claim: true })
   const people = new Map<string, Set<string>>()
   for (const r of rows) {
@@ -80,7 +80,7 @@ async function withRealMeters(rows: CutScan[]): Promise<CutScan[]> {
   return rows.map(r => {
     const src = items.get(r.order_number)
     if (!src) return r
-    const c = realCutMeters(src.items, { isClaim: src.claim })
+    const c = realCutMeters(src.items, { isClaim: src.claim, notes: src.notes })
     const n = people.get(r.order_number)?.size || 1
     const share = round2(c.total / n)
     return { ...r, meters: share, meters_calc: { total: c.total, people: n, share, lines: c.lines, warns: c.warns } }

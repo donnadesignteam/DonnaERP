@@ -121,7 +121,12 @@ function realLine(it: It, base: CutLine, sibFw?: number): CutLine {
 
 // ยอดตัดทั้งออเดอร์ — แบบม่านอ่านด้วยตัวจำแนกเดิม (fabricUsage) แล้วคิดเมตรใหม่ตามผ้าจริง
 // งานเคลม: คิดเหมือนงานใหม่ (ตัดคำ แก้/เคลม ออกก่อนจำแนก)
-export function realCutMeters(items: unknown, opts?: { isClaim?: boolean }): CutCalc {
+// ลูกค้าส่งผ้ามาเอง = ไม่นับยอดตัด (ยอดเย็บยังนับ) — user สั่ง 8 ธ.ค. 69
+// เคสจริง 2609140H6T2MK8 หมายเหตุ "ลูกค้าต้องการส่งผ้าทึบและผ้าโปร่งมา"
+export const isCustomerFabric = (s: unknown) =>
+  /ลูกค้า.{0,20}ส่งผ้า|ผ้า(ของ)?ลูกค้า|ลูกค้า.{0,10}(มี|เอา)ผ้า/.test(String(s ?? '').replace(/\s+/g, ''))
+
+export function realCutMeters(items: unknown, opts?: { isClaim?: boolean; notes?: string | null }): CutCalc {
   const list: It[] = Array.isArray(items) ? (items as It[]) : []
   const forStyle = list.map(it => ({ ...it, type: String(it.type ?? '').replace(/งานแก้|งานเคลม|แก้ไข|เคลม/g, '').trim() || it.type }))
   const base = cutMeters(forStyle)
@@ -133,7 +138,13 @@ export function realCutMeters(items: unknown, opts?: { isClaim?: boolean }): Cut
     if (!w.guess) cnt.set(w.fw, (cnt.get(w.fw) ?? 0) + 1)
   }
   const sibFw = [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0]
-  const lines = base.lines.map(l => realLine(list[l.i] ?? {}, { ...l, type: String(list[l.i]?.type ?? l.type) }, sibFw))
+  const allCustomer = isCustomerFabric(opts?.notes)
+  const lines = base.lines.map(l => {
+    const it = list[l.i] ?? {}
+    if (!l.skip && (allCustomer || isCustomerFabric([it.note, it.color_name, it.color_desc].join(' '))))
+      return { ...l, skip: true, warn: undefined, meters: 0, rule: 'ผ้าลูกค้าส่งมาเอง — ไม่นับยอดตัด' }
+    return realLine(it, { ...l, type: String(it.type ?? l.type) }, sibFw)
+  })
   const total = round2(lines.filter(l => !l.warn || /หน้าผ้า/.test(l.warn)).reduce((s, l) => s + l.meters, 0))
   const warns: string[] = []
   if (!list.length) warns.push('ออเดอร์นี้ไม่มีรายการสินค้า — ยังนับเมตรไม่ได้')
