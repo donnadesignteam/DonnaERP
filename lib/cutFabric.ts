@@ -47,6 +47,11 @@ export function fabricWidthOf(it: It): { fw: number; guess: boolean } {
   //   ช่องรุ่น (model) "mid-modern" + ประเภท "ผ้าโปร่ง" ไม่มีรหัสสี = AB21 · richy = AB22 · linen pie = AB41 · โปร่งลายเรียบขาวนวล/ขาวสว่าง = DS13/DS14
   const text = [it.type, (it as Record<string, unknown>).model, it.color_name, it.color_desc, it.note].map(v => String(v ?? '')).join(' ').toLowerCase().replace(/[\s\-_]+/g, '')
   for (const [re, w] of TEXT_WIDTH) if (re.test(text)) return { fw: w, guess: false }
+  // รหัสผ้าที่พิมพ์ปนในชื่อรายการ เช่น "ม่านจีบ 1จีบ ตะขอยาว HB24 White Cream"
+  for (const tok of String(it.type ?? '').toUpperCase().match(/[A-Z]{1,4}-?\d{1,4}(-\d+)?/g) ?? []) {
+    const w = CAT_WIDTH.get(normKey(tok)) || WIDTH_BY_CODE[normKey(tok)]
+    if (w) return { fw: w, guess: false }
+  }
   return { fw: DEFAULT_FW, guess: true }
 }
 const TEXT_WIDTH: [RegExp, number][] = [
@@ -69,14 +74,17 @@ function styleOf(rule: string): Style | null {
   return null
 }
 
-function realLine(it: It, base: CutLine): CutLine {
+// sibFw = หน้าผ้าของรายการอื่นในใบเดียวกัน — รายการที่ไม่ได้ใส่สีใช้ตามนี้ (user สั่ง 8 ธ.ค. 69: "ไม่มีสีม่านดูของชุดอื่น")
+function realLine(it: It, base: CutLine, sibFw?: number): CutLine {
   if (base.skip || base.warn) return base
   const style = styleOf(base.rule)
   if (!style) return { ...base, meters: 0, warn: 'ไม่รู้ว่าเป็นม่านแบบไหน — ยังไม่นับเมตร' }
   if (style === 'old') return base
   const text = [it.type, it.pleat, it.hook_type, it.rail_head, it.note, it.color_name, it.color_desc].map(v => String(v ?? '')).join(' ')
   const wc = toCm(it.width), hc = toCm(it.height), q = base.qty
-  const { fw, guess } = fabricWidthOf(it)
+  const own = fabricWidthOf(it)
+  const sib = own.guess && !!sibFw
+  const fw = sib ? sibFw! : own.fw, guess = own.guess && !sib
   const fwc = Math.round(fw * 100)
   if (wc <= 0) return { ...base, meters: 0, warn: 'ไม่มีขนาดกว้าง — ยังไม่นับเมตร' }
 
@@ -103,7 +111,7 @@ function realLine(it: It, base: CutLine): CutLine {
   const cm = per * panels * (romanTall ? 2 : 1) + extra
   return {
     ...base,
-    rule: `${base.rule.split(' ')[0]} หน้าผ้า ${fwc}${guess ? '?' : ''} · ${how}`,
+    rule: `${base.rule.split(' ')[0]} หน้าผ้า ${fwc}${guess ? '?' : ''}${sib ? ' (ตามรายการอื่นในใบ)' : ''} · ${how}`,
     meters: round2(cm / 100),
     ...(guess ? { warn: `ไม่รู้หน้าผ้าสีนี้ — คิดเป็น ${fwc} ไปก่อน` } : {}),
   }
@@ -115,7 +123,15 @@ export function realCutMeters(items: unknown, opts?: { isClaim?: boolean }): Cut
   const list: It[] = Array.isArray(items) ? (items as It[]) : []
   const forStyle = list.map(it => ({ ...it, type: String(it.type ?? '').replace(/งานแก้|งานเคลม|แก้ไข|เคลม/g, '').trim() || it.type }))
   const base = cutMeters(forStyle)
-  const lines = base.lines.map(l => realLine(list[l.i] ?? {}, { ...l, type: String(list[l.i]?.type ?? l.type) }))
+  // หน้าผ้าที่รู้จริงของรายการผ้าในใบนี้ → ใช้กับรายการที่ไม่ได้ใส่สี (เลือกค่าที่เจอบ่อยสุด)
+  const cnt = new Map<number, number>()
+  for (const l of base.lines) {
+    if (l.skip || /^เบาะ/.test(l.rule)) continue
+    const w = fabricWidthOf(list[l.i] ?? {})
+    if (!w.guess) cnt.set(w.fw, (cnt.get(w.fw) ?? 0) + 1)
+  }
+  const sibFw = [...cnt].sort((a, b) => b[1] - a[1])[0]?.[0]
+  const lines = base.lines.map(l => realLine(list[l.i] ?? {}, { ...l, type: String(list[l.i]?.type ?? l.type) }, sibFw))
   const total = round2(lines.filter(l => !l.warn || /หน้าผ้า/.test(l.warn)).reduce((s, l) => s + l.meters, 0))
   const warns: string[] = []
   if (!list.length) warns.push('ออเดอร์นี้ไม่มีรายการสินค้า — ยังนับเมตรไม่ได้')
