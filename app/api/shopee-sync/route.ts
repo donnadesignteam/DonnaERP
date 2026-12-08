@@ -191,6 +191,8 @@ export async function POST(req: NextRequest) {
     // "คำขอยกเลิก" = ลูกค้าขอ ร้านยังไม่อนุมัติ (ปฏิเสธได้) → ไม่นับ · ยกเลิกจริงคือ "ยกเลิกแล้ว"
     if (st.includes('ยกเลิกแล้ว') || st === 'ยกเลิก') {
       if (ex.order_status === 'ยกเลิก') continue
+      // ส่งของไปแล้ว = ไม่ยกเลิก (TikTok ใส่ใบคืนของ/ส่งไม่สำเร็จหลังส่งไว้ในแท็บยกเลิกด้วย — 8 ธ.ค. 69 บอทเปลี่ยนใบส่งแล้วเป็นยกเลิกผิด 11 ใบ)
+      if (ex.order_status === 'จัดส่งแล้ว' || ex.shipped_at) continue
       cancelled.push(r.orderNumber)
       if (dry) continue
       const { error } = await supabase.from('order_entries').update({ order_status: 'ยกเลิก', updated_at: now, actor_code: null, actor_name: BOT }).eq('id', ex.id)
