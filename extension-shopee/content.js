@@ -198,14 +198,17 @@ async function tryLogin() {
   const isLogin = /signin|login/i.test(location.pathname) || location.hostname.startsWith('accounts.')
   if (!isLogin) return
   chrome.runtime.sendMessage({ type: 'login-page', url: location.origin + location.pathname }).catch(() => {})
-  if (!/shopee\.co\.th$/.test(location.hostname)) return   // รหัสที่ตั้งไว้เป็นของ Shopee — หน้าอื่นแค่แจ้งให้คนล็อกอิน
-  const { user, pass, lastLoginTry = 0 } = await chrome.storage.local.get(['user', 'pass', 'lastLoginTry'])
-  if (!user || !pass || Date.now() - lastLoginTry < 30 * 60_000) return
+  // รหัสแยกแต่ละเจ้า (หน้าตั้งค่า extension) · ลองครั้งเดียวต่อ 30 นาทีต่อเจ้า
+  const h = location.hostname
+  const [uk, pk, tk] = /tiktok/.test(h) ? ['ttUser', 'ttPass', 'ttLoginTry'] : /lazada/.test(h) ? ['lzUser', 'lzPass', 'lzLoginTry'] : ['user', 'pass', 'lastLoginTry']
+  const st = await chrome.storage.local.get([uk, pk, tk])
+  const user = st[uk], pass = st[pk], lastTry = st[tk] || 0
+  if (!user || !pass || Date.now() - lastTry < 30 * 60_000) return
   for (let i = 0; i < 20; i++) {
     const pw = document.querySelector('input[type=password]')
     const id = document.querySelector('input[name=loginKey], input[autocomplete=username], input[type=text], input[type=email], input[type=tel]')
     if (pw && id) {
-      await chrome.storage.local.set({ lastLoginTry: Date.now() })
+      await chrome.storage.local.set({ [tk]: Date.now() })
       setVal(id, user); setVal(pw, pass)
       await new Promise(r => setTimeout(r, 800))
       const btn = [...document.querySelectorAll('button')].find(b => /เข้าสู่ระบบ|log ?in/i.test(b.textContent || '') && !b.disabled)
