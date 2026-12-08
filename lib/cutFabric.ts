@@ -43,8 +43,18 @@ export function fabricWidthOf(it: It): { fw: number; guess: boolean } {
     const m = c ? fabricMeta(c) : null
     if (m?.fabric_width) return { fw: m.fabric_width, guess: false }
   }
+  // ไม่มีรหัส/ชื่อสีตรงๆ → หาชื่อรุ่นผ้าที่แอดมินเขียนปนในชื่อรายการ (user ส่งใบออเดอร์ให้ดู 8 ธ.ค. 69)
+  //   ช่องรุ่น (model) "mid-modern" + ประเภท "ผ้าโปร่ง" ไม่มีรหัสสี = AB21 · richy = AB22 · linen pie = AB41 · โปร่งลายเรียบขาวนวล/ขาวสว่าง = DS13/DS14
+  const text = [it.type, (it as Record<string, unknown>).model, it.color_name, it.color_desc, it.note].map(v => String(v ?? '')).join(' ').toLowerCase().replace(/[\s\-_]+/g, '')
+  for (const [re, w] of TEXT_WIDTH) if (re.test(text)) return { fw: w, guess: false }
   return { fw: DEFAULT_FW, guess: true }
 }
+const TEXT_WIDTH: [RegExp, number][] = [
+  [/midmodern/, 2.8],
+  [/richy/, 3.2],
+  [/linenpie|ลินินพาย/, 3.2],
+  [/เรียบ(ขาว)?(นวล|สว่าง)/, 3.2],
+]
 
 // ขนาดในออเดอร์เป็นเมตร (1.50) — กันพิมพ์เป็น ซม. (150) มา
 const toCm = (v: unknown) => { const n = num(v as string); return n > 20 ? n : n * 100 }
