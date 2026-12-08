@@ -15,7 +15,8 @@ import { fmtMeters, round2 } from '@/lib/fabricUsage'
 import { realCutMeters } from '@/lib/cutFabric'
 import { fetchByIds } from '@/lib/fetchByIds'
 import StaffTabs from '@/components/StaffTabs'
-import { todayYmd, ymLocal } from '@/lib/thaiDate'
+import MeterTarget from '@/components/MeterTarget'
+import { todayYmd, ymLocal, ymdLocal } from '@/lib/thaiDate'
 
 type CutScan = {
   id: number
@@ -125,6 +126,8 @@ export default function CuttingPage() {
   const view = useMemo(() => {
     const inRange = rows.filter(r => !month || (!!r.scanned_at && ymLocal(r.scanned_at) === month))
     const total = round2(inRange.reduce((s, r) => s + (r.meters ?? 0), 0))
+    const today = todayYmd()
+    const todayTotal = round2(rows.filter(r => !!r.scanned_at && ymdLocal(r.scanned_at) === today).reduce((s, r) => s + (r.meters ?? 0), 0))
     const orders = new Set(inRange.filter(r => (r.meters ?? 0) > 0).map(r => r.order_number)).size
 
     const byTech = new Map<string, { name: string; meters: number; orders: Set<string>; pending: number }>()
@@ -142,7 +145,7 @@ export default function CuttingPage() {
     // รายการที่ระบบอ่านชนิดไม่ออก → เมตรอาจต่ำกว่าจริง ให้แอดมินไปแก้ชนิดในออเดอร์
     const warnRows = inRange.filter(r => (r.meters_calc?.warns?.length ?? 0) > 0)
 
-    return { inRange, total, orders, techs, noMeters, warnRows }
+    return { inRange, total, todayTotal, orders, techs, noMeters, warnRows }
   }, [rows, month])
 
   const maxMeters = Math.max(...view.techs.map(t => t.meters), 1)
@@ -167,6 +170,8 @@ export default function CuttingPage() {
       </div>
 
       {error && <div style={{ color: 'var(--red)', background: 'var(--red-bg)', border: '1px solid var(--red)', borderRadius: 8, padding: '12px 16px', marginBottom: 16 }}>{error}</div>}
+
+      <MeterTarget kind="cut" verb="ตัด" month={month} monthTotal={view.total} today={view.todayTotal} isThisMonth={month === thisMonth()} daily={250} />
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
         <Tile label="ตัดไปทั้งหมด" value={fmtMeters(view.total)} sub={month ? 'เฉพาะเดือนที่เลือก' : 'ทุกเดือนรวมกัน'} color="#0f766e" />
