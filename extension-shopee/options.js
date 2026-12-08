@@ -1,7 +1,8 @@
 const F = ['server', 'key', 'every', 'user', 'pass', 'ttUser', 'ttPass', 'lzUser', 'lzPass']
 const $ = (id) => document.getElementById(id)
-async function load() {
-  const s = await chrome.storage.local.get([...F, 'dry', 'tiktok', 'ttDry', 'lazada', 'lzDry', 'status', 'raws', 'report'])
+// ช่องตั้งค่าโหลดครั้งเดียวตอนเปิด — ถ้าโหลดซ้ำทุกครั้งที่บอทเขียนสถานะ ค่าที่ติ๊กแต่ยังไม่กดบันทึกจะเด้งกลับ (บั๊ก 8 ธ.ค. 69)
+async function loadForm() {
+  const s = await chrome.storage.local.get([...F, 'dry', 'tiktok', 'ttDry', 'lazada', 'lzDry'])
   $('server').value = s.server || 'https://donna-erp.vercel.app'
   $('key').value = s.key || ''
   $('every').value = s.every || 15
@@ -13,6 +14,10 @@ async function load() {
   $('ttDry').checked = s.ttDry !== false
   $('lazada').checked = !!s.lazada
   $('lzDry').checked = s.lzDry !== false
+}
+// สถานะ/รายงาน/ข้อมูลดิบ อัปเดตตามบอทได้ตลอด
+async function loadStatus() {
+  const s = await chrome.storage.local.get(['status', 'raws', 'report'])
   const st = s.status
   if (st) {
     $('status').textContent = `${new Date(st.at).toLocaleString('th-TH')}\n${st.msg}`
@@ -34,5 +39,5 @@ $('save').onclick = async () => {
 }
 $('now').onclick = async () => { await chrome.runtime.sendMessage({ type: 'sync-now' }); $('status').textContent = 'กำลังดึง… (ประมาณ 1 นาที)' }
 $('reportNow').onclick = async () => { await chrome.runtime.sendMessage({ type: 'report-now' }); $('report').textContent = 'กำลังโหลดรายงาน… (1–3 นาที)' }
-chrome.storage.onChanged.addListener(load)
-load()
+chrome.storage.onChanged.addListener(loadStatus)
+loadForm(); loadStatus()
