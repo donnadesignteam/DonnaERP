@@ -1551,7 +1551,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     const orderNums = split(c1); const customers = split(c2); const payDates = split(c3); const couriers = split(c4)
     const deadlines = split(c5); const prices = split(c6); const statuses = split(c7); const dropoffs = split(c8)
     const shippedDates = split(c9)
-    const existingNums = new Set(rows.map(r => r.order_number).filter(Boolean))
+    const existingNums = new Set(rows.map(r => r.order_number?.trim()).filter(Boolean))
     const len = Math.max(orderNums.length, customers.length, payDates.length, couriers.length, deadlines.length, prices.length, statuses.length, dropoffs.length)
     const map = new Map<string, { paymentDate: string; deadline: string; orderNumber: string; price: number; customerName: string; courier: string; orderStatus: string; isDuplicate: boolean; isDropoff: boolean; shippedDate: string }>()
     for (let i = 0; i < len; i++) {
@@ -1648,7 +1648,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     }
     if (map.size === 0) { setFileParseError('ไม่พบข้อมูลในชีท Income'); return }
     setIncomeRows(Array.from(map.entries()).map(([orderNumber, v]) => {
-      const existing = rows.find(row => row.order_number === orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === orderNumber)
       return { orderNumber, amount: v.amount, payoutDate: v.payoutDate, matchedId: existing?.id ?? null, hasIncome: existing?.net_income != null }
     }))
   }
@@ -1744,20 +1744,20 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     const newRows = pasteRows.filter(isPasteRowSaveable)
     const dropoffUpdateRows = pasteRows.filter(r => {
       if (!r.isDuplicate || !r.isDropoff) return false
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       return existing && !existing.is_dropoff
     })
     // สถานะ excel = สำเร็จ/ผู้ซื้อได้รับสินค้าแล้ว → ติ๊กจัดส่งแล้ว + วันที่ตามช่องเวลาส่งสินค้า
     // (ถ้าติ๊กจัดส่งไปแล้ว → ข้าม ไม่อัพเดทซ้ำ)
     const shippedUpdateRows = pasteRows.filter(r => {
       if (!r.isDuplicate || !isDeliveredStatus(r.orderStatus)) return false
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       return existing && existing.order_status !== 'จัดส่งแล้ว'
     })
     // สถานะ excel = ยกเลิก + มีออเดอร์ในระบบ → ย้ายเข้าหมวด "ยกเลิก" (ไม่ลบทิ้ง เผื่อดูย้อนหลัง) — ยกเลิกอยู่แล้วข้าม
     const cancelRows = pasteRows.filter(r => {
       if (!r.orderStatus.includes('ยกเลิก') || !r.isDuplicate) return false
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       return existing && existing.order_status !== 'ยกเลิก'
     })
 
@@ -1796,7 +1796,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
 
     const updatedIds: string[] = []
     for (const r of dropoffUpdateRows) {
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       if (!existing) continue
       const now = new Date().toISOString()
       let { error: err } = await oeUpdate({ is_dropoff: true, dropoff_at: now, updated_at: now }).eq('id', existing.id)
@@ -1807,7 +1807,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     // ติ๊กจัดส่งแล้วตามสถานะ excel (สำเร็จ/ผู้ซื้อได้รับสินค้าแล้ว)
     const shippedApplied = new Map<string, Partial<Entry>>()
     for (const r of shippedUpdateRows) {
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       if (!existing) continue
       const now = new Date().toISOString()
       const shippedAt = toShippedIso(r.shippedDate) || existing.shipped_at || now
@@ -1825,7 +1825,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     // ย้ายออเดอร์ที่ยกเลิกใน excel เข้าหมวดยกเลิก
     const cancelApplied = new Map<string, Partial<Entry>>()
     for (const r of cancelRows) {
-      const existing = rows.find(row => row.order_number === r.orderNumber)
+      const existing = rows.find(row => row.order_number?.trim() === r.orderNumber)
       if (!existing) continue
       const now = new Date().toISOString()
       const updates = { order_status: 'ยกเลิก', updated_at: now }
@@ -5063,9 +5063,9 @@ ${body}
                   <div>
                     {(() => {
                       const saveCount = pasteRows.filter(isPasteRowSaveable).length
-                      const dropoffCount = pasteRows.filter(r => r.isDuplicate && r.isDropoff && !rows.find(row => row.order_number === r.orderNumber)?.is_dropoff).length
-                      const shippedCount = pasteRows.filter(r => r.isDuplicate && isDeliveredStatus(r.orderStatus) && rows.find(row => row.order_number === r.orderNumber)?.order_status !== 'จัดส่งแล้ว' && rows.some(row => row.order_number === r.orderNumber)).length
-                      const cancelCount = pasteRows.filter(r => r.orderStatus.includes('ยกเลิก') && r.isDuplicate && (() => { const ex = rows.find(row => row.order_number === r.orderNumber); return ex && ex.order_status !== 'ยกเลิก' })()).length
+                      const dropoffCount = pasteRows.filter(r => r.isDuplicate && r.isDropoff && !rows.find(row => row.order_number?.trim() === r.orderNumber)?.is_dropoff).length
+                      const shippedCount = pasteRows.filter(r => r.isDuplicate && isDeliveredStatus(r.orderStatus) && rows.find(row => row.order_number?.trim() === r.orderNumber)?.order_status !== 'จัดส่งแล้ว' && rows.some(row => row.order_number?.trim() === r.orderNumber)).length
+                      const cancelCount = pasteRows.filter(r => r.orderStatus.includes('ยกเลิก') && r.isDuplicate && (() => { const ex = rows.find(row => row.order_number?.trim() === r.orderNumber); return ex && ex.order_status !== 'ยกเลิก' })()).length
                       const skipCount = pasteRows.length - saveCount - dropoffCount - shippedCount - cancelCount
                       return (
                         <p style={{ fontSize: 12, color: 'var(--ink-3)', marginBottom: 8 }}>
@@ -5086,7 +5086,7 @@ ${body}
                           {pasteRows.map((r, i) => {
                             const isCancelled = r.orderStatus.includes('ยกเลิก')
                             const saveable = isPasteRowSaveable(r)
-                            const existingRow = rows.find(row => row.order_number === r.orderNumber)
+                            const existingRow = rows.find(row => row.order_number?.trim() === r.orderNumber)
                             const isDropoffUpdate = r.isDuplicate && r.isDropoff && existingRow && !existingRow.is_dropoff
                             const isCancelDelete = isCancelled && r.isDuplicate && !!existingRow && existingRow.order_status !== 'ยกเลิก'
                             // ติ๊กจัดส่งไปแล้ว → ข้าม ไม่อัพเดทซ้ำ
@@ -5129,9 +5129,9 @@ ${body}
                         style={{ flex: 2, padding: '10px', borderRadius: 10, border: 'none', background: 'var(--blue)', color: '#fff', cursor: 'pointer', fontSize: 14, fontWeight: 600 }}>
                         {pasteSaving ? 'กำลังบันทึก…' : (() => {
                           const n = pasteRows.filter(isPasteRowSaveable).length
-                          const d = pasteRows.filter(r => r.isDuplicate && r.isDropoff && !rows.find(row => row.order_number === r.orderNumber)?.is_dropoff).length
-                          const s = pasteRows.filter(r => r.isDuplicate && isDeliveredStatus(r.orderStatus) && rows.find(row => row.order_number === r.orderNumber)?.order_status !== 'จัดส่งแล้ว' && rows.some(row => row.order_number === r.orderNumber)).length
-                          const c = pasteRows.filter(r => r.orderStatus.includes('ยกเลิก') && r.isDuplicate && (() => { const ex = rows.find(row => row.order_number === r.orderNumber); return ex && ex.order_status !== 'ยกเลิก' })()).length
+                          const d = pasteRows.filter(r => r.isDuplicate && r.isDropoff && !rows.find(row => row.order_number?.trim() === r.orderNumber)?.is_dropoff).length
+                          const s = pasteRows.filter(r => r.isDuplicate && isDeliveredStatus(r.orderStatus) && rows.find(row => row.order_number?.trim() === r.orderNumber)?.order_status !== 'จัดส่งแล้ว' && rows.some(row => row.order_number?.trim() === r.orderNumber)).length
+                          const c = pasteRows.filter(r => r.orderStatus.includes('ยกเลิก') && r.isDuplicate && (() => { const ex = rows.find(row => row.order_number?.trim() === r.orderNumber); return ex && ex.order_status !== 'ยกเลิก' })()).length
                           const parts: string[] = []
                           if (n > 0) parts.push(`บันทึก ${n} ใหม่`)
                           if (s > 0) parts.push(`จัดส่งแล้ว ${s}`)
