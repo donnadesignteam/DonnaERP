@@ -180,21 +180,39 @@ export const round2 = (n: number) => Math.round(n * 100) / 100
 
 // ผ้าโปร่ง/รายการที่อ่านชนิดไม่ออก ในใบเดียวกับม่านตาไก่ = ตาไก่ตามกัน (user สั่ง 2 ส.ค. 69)
 // เคสจริง: "ม่านตาไก่ สีขาว" + บรรทัดถัดมา "โปร่งเรียบ ขาวสว่าง" (ไม่ได้เขียนสีตาไก่ซ้ำ) → ผ้าโปร่งเป็นตาไก่ด้วย
-function inheritEyelet(list: FabricItem[], lines: CutLine[]): CutLine[] {
+// ขยาย 8 ธ.ค. 69 (user สั่ง): ไม่มีตาไก่ → "ผ้าโปร่ง/ผ้าม่าน/ม่านผ้า" ตามแบบม่านในใบเดียวกัน ถ้าทั้งใบมีม่านแบบเดียว
+//   เคสจริง: "ผ้าม่านพับมินิมอล S01" + "ผ้าโปร่ง Richy" ขนาดเท่ากัน = ม่านพับ 2 ชั้น · มีหลายแบบปนกัน = ยังเตือนเหมือนเดิม
+const FAMILY: Record<string, (big: boolean) => Kind> = {
+  'ตาไก่': eyelet,
+  'ซ่อนหู': hidden,
+  'คอกระเช้า': () => ({ rule: 'คอกระเช้า ×1.6', mult: MULT.basket }),
+  'ม่านสอด': () => ({ rule: 'ม่านสอด ×1', mult: MULT.slide }),
+  'ลอนเทป': () => ({ rule: 'ลอนเทป ×2.5', mult: MULT.tapeWave }),
+  'ม่านจีบ': () => ({ rule: 'ม่านจีบ ×2.2', mult: MULT.pleat }),
+  'ลอนตะขอ': () => ({ rule: 'ลอนตะขอ ×1.6', mult: MULT.hookWave }),
+  'ม่านพับ': () => ({ rule: `ม่านพับ ${FOLD_PER_PIECE} ม./ผืน`, perPiece: FOLD_PER_PIECE }),
+}
+function inheritKind(list: FabricItem[], lines: CutLine[]): CutLine[] {
+  if (!lines.some(l => !l.skip && l.rule === 'ไม่รู้ชนิด')) return lines
   const hasEyelet = list.some(it =>
     has(String(it.type ?? '').replace(/\s+/g, ''), 'ตาไก่') || String(it.eyelet_color ?? '').trim() !== '')
-  if (!hasEyelet) return lines
+  const fams = new Set(lines.filter(l => !l.skip).map(l => l.rule.split(' ')[0]).filter(f => f in FAMILY))
+  const fam = hasEyelet ? 'ตาไก่' : fams.size === 1 ? [...fams][0] : ''
+  if (!fam) return lines
+  const note = fam === 'ตาไก่' ? ' (ยึดตามม่านตาไก่ในใบเดียวกัน)' : ` (ยึดตาม${fam}ในใบเดียวกัน)`
   return lines.map(l => {
-    if (l.skip || l.rule !== 'ไม่รู้ชนิด' || l.width <= 0) return l
-    const k = eyelet(l.width > BIG_PANEL) as { rule: string; mult: number }
-    return { ...l, rule: k.rule + ' (ยึดตามม่านตาไก่ในใบเดียวกัน)', meters: round2(l.width * l.qty * k.mult), warn: undefined }
+    if (l.skip || l.rule !== 'ไม่รู้ชนิด') return l
+    const k = FAMILY[fam](l.width > BIG_PANEL)
+    if ('perPiece' in k) return { ...l, rule: k.rule + note, meters: round2(l.qty * k.perPiece), warn: undefined }
+    if (l.width <= 0) return { ...l, rule: k.rule + note, warn: 'ไม่มีขนาดกว้าง — ยังไม่นับเมตร' }
+    return { ...l, rule: k.rule + note, meters: round2(l.width * l.qty * k.mult), warn: undefined }
   })
 }
 
 // คำนวณทั้งออเดอร์ · pick = index ของรายการที่จะนับ (ไม่ส่ง = นับทุกรายการ)
 export function cutMeters(items: unknown, opts?: { isClaim?: boolean; pick?: number[] }): CutCalc {
   const list: FabricItem[] = Array.isArray(items) ? (items as FabricItem[]) : []
-  const lines = inheritEyelet(list, list.map((it, i) => cutLine(it, i, opts)))
+  const lines = inheritKind(list, list.map((it, i) => cutLine(it, i, opts)))
   const picked = opts?.pick
   const counted = picked ? lines.filter(l => picked.includes(l.i)) : lines
   const total = round2(counted.reduce((s, l) => s + l.meters, 0))
