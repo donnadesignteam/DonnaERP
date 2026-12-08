@@ -102,6 +102,8 @@ function styleFromName(s: string, big: boolean): Kind | null {
   if (has(s, 'คอกระเช้า')) return { rule: 'คอกระเช้า ×1.6', mult: MULT.basket }
   if (has(s, 'ซ่อนหู')) return hidden(big)
   if (has(s, 'ตาไก่')) return eyelet(big)
+  // ม่านตีนตุ๊กแก = คิดเหมือนตาไก่ทุกอย่าง (user สั่ง 8 ธ.ค. 69) · แอดมินพิมพ์ ตุ๊กแก/ต๊กแก/ตุกแก ปนกัน
+  if (/ตีน(ตุ๊|ต๊|ตุ|ตุ้)ก?แก|ตุ๊กแก|ต๊กแก/.test(s)) { const k = eyelet(big); return { ...k, rule: k.rule + ' (ม่านตีนตุ๊กแก)' } as Kind }
   if (has(s, 'สอด')) return { rule: 'ม่านสอด ×1', mult: MULT.slide }
   if (has(s, 'ลอนเทป')) return { rule: 'ลอนเทป ×2.5', mult: MULT.tapeWave }
   if (has(s, 'จีบ')) return { rule: 'ม่านจีบ ×2.2', mult: MULT.pleat }
