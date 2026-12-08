@@ -1,7 +1,9 @@
 'use client'
 
 // ── ยอดตัดผ้า: ใครตัดไปกี่เมตร + รวมทั้งร้านกี่เมตร ─────────────────────────
-// ข้อมูลมาจากแถวสแกนของแผนกตัด (production_scans.stage = 'ตัด') ที่บันทึกเมตรไว้ตอนสแกน
+// ข้อมูลมาจากแถวสแกนของแผนกตัด (production_scans.stage = 'ตัด')
+// เมตรคิดใหม่ทุกครั้งที่เปิดหน้า ด้วยสูตรผ้าจริง (lib/cutFabric.ts, 8 ธ.ค. 69) จากรายการในออเดอร์/ใบเคลม
+//   หารเท่ากันตามจำนวนช่างที่สแกนตัดใบนั้น · หารายการไม่เจอ = ใช้เมตรที่บันทึกไว้ตอนสแกน
 // ‼️ ต้องรัน sql/fabric_meters.sql ก่อน ไม่งั้นคอลัมน์ meters ไม่มี → หน้านี้ขึ้นวิธีแก้ให้
 
 import NotifyBell from '@/components/NotifyBell'
@@ -10,6 +12,8 @@ import { supabase } from '@/lib/supabase'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { fmtMeters, round2 } from '@/lib/fabricUsage'
+import { realCutMeters } from '@/lib/cutFabric'
+import { fetchByIds } from '@/lib/fetchByIds'
 import StaffTabs from '@/components/StaffTabs'
 import { todayYmd, ymLocal } from '@/lib/thaiDate'
 
@@ -54,6 +58,33 @@ function Bar({ label, value, max, valueText, sub }: { label: string; value: numb
 }
 
 const thisMonth = () => todayYmd().slice(0, 7)
+
+// คิดเมตรใหม่ตามสูตรผ้าจริง
+async function withRealMeters(rows: CutScan[]): Promise<CutScan[]> {
+  const nos = [...new Set(rows.map(r => r.order_number).filter(Boolean))]
+  const ordNos = nos.filter(n => !n.startsWith('claim:') && !n.startsWith('id:'))
+  const claimIds = nos.filter(n => n.startsWith('claim:')).map(n => n.slice(6))
+  const [ord, cl] = await Promise.all([
+    fetchByIds<{ order_number: string; items: unknown }>(ordNos, c => supabase.from('order_entries').select('order_number, items').in('order_number', c)),
+    fetchByIds<{ id: string; items: unknown }>(claimIds, c => supabase.from('claims').select('id, items').in('id', c)),
+  ])
+  const items = new Map<string, { items: unknown; claim: boolean }>()
+  for (const o of ord.data) if (!items.has(o.order_number)) items.set(o.order_number, { items: o.items, claim: false })
+  for (const c of cl.data) items.set(`claim:${c.id}`, { items: c.items, claim: true })
+  const people = new Map<string, Set<string>>()
+  for (const r of rows) {
+    const set = people.get(r.order_number) ?? new Set<string>()
+    set.add(r.tech_code || r.tech_name || String(r.id)); people.set(r.order_number, set)
+  }
+  return rows.map(r => {
+    const src = items.get(r.order_number)
+    if (!src) return r
+    const c = realCutMeters(src.items, { isClaim: src.claim })
+    const n = people.get(r.order_number)?.size || 1
+    const share = round2(c.total / n)
+    return { ...r, meters: share, meters_calc: { total: c.total, people: n, share, lines: c.lines, warns: c.warns } }
+  })
+}
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('th-TH', { day: '2-digit', month: 'short' })
 
 export default function CuttingPage() {
@@ -76,8 +107,9 @@ export default function CuttingPage() {
           ? 'ยังไม่ได้รัน sql/fabric_meters.sql ใน Supabase — รันก่อนแล้วรีเฟรชหน้านี้'
           : error.message)
       } else {
-        setRows(data)
-        setPageCache('staff:cutting', data)
+        const real = await withRealMeters(data)
+        setRows(real)
+        setPageCache('staff:cutting', real)
       }
       setLoading(false)
     })()

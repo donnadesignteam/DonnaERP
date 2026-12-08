@@ -15,10 +15,14 @@ begin
     code := trim(regexp_replace(code, '(^|[^ก-ฮะ-๎])[ัิ-ฺ็-๎]+', '\1', 'g'));
   end if;
   -- 2) รหัสมีชื่อสีต่อท้าย ("HB26 ชินนาม่อน ·" → รหัส HB26 + ชื่อ ชินนาม่อน)
-  m := regexp_match(code, '^([A-Za-z][A-Za-z. ]{0,6}[ -]?[0-9][A-Za-z0-9_/.-]*)[[:space:]]+(.*[ก-ฮ].*)$');
+  m := regexp_match(code, '^([A-Za-z][A-Za-z. ]{0,6}[ -]?[0-9][A-Za-z0-9_/.-]*)[[:space:]]+(.*([ก-ฮ]|[A-Za-z]{2}).*)$');
   if m is not null then
     code := trim(m[1]);
-    if name = '' then name := trim(regexp_replace(regexp_replace(m[2], '^สี', ''), '[[:space:]·,]+$', '')); end if;
+    t := trim(regexp_replace(regexp_replace(m[2], '^สี', ''), '[[:space:]·,]+$', ''));
+    if name = '' then name := t;
+    elsif t <> '' and position(t in name) = 0 then
+      it := it || jsonb_build_object('note', trim(coalesce(it->>'note', '') || ' ' || t));
+    end if;
   end if;
   -- 3) ม่านตาไก่ที่ช่องสีเป็นแค่สีห่วง → ช่องสีตาไก่
   t := regexp_replace(name, '[[:space:]]', '', 'g');

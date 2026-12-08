@@ -2,7 +2,7 @@
 
 // ── ยอดเย็บผ้า: ใครเย็บไปกี่เมตร + รวมทั้งร้านกี่เมตร (user 7ธ.ค.69) ─────────────
 // แถวสแกนของแผนกเย็บ (production_scans.stage = 'เย็บ') ไม่ได้เก็บเมตรไว้ → คิดตอนเปิดหน้า:
-//   เมตรทั้งใบ = เมตรที่แผนกตัดบันทึกไว้ของใบเดียวกัน (รวมทุกคนที่ตัด) · ไม่มีสแกนตัด = คิดจากรายการสินค้าด้วยสูตรเดียวกัน (lib/fabricUsage.ts)
+//   เมตรทั้งใบ = สูตรตัวคูณของร้าน (lib/fabricUsage.ts) จากรายการสินค้าตรงๆ (ยอดตัดใช้สูตรผ้าจริงแยกต่างหาก)
 //   แล้วหารเท่ากันตามจำนวนช่างที่สแกนเย็บใบนั้น (แบบเดียวกับยอดตัด)
 
 import NotifyBell from '@/components/NotifyBell'
@@ -16,7 +16,6 @@ import StaffTabs from '@/components/StaffTabs'
 import { todayYmd, ymLocal } from '@/lib/thaiDate'
 
 type Scan = { id: number; order_number: string; tech_code: string | null; tech_name: string | null; scanned_at: string; is_helper: boolean }
-type CutRow = { order_number: string; meters: number | null; meters_calc: { total?: number; lines?: { type: string; meters: number }[] } | null }
 // แถวที่โชว์: เมตรต่อคน (null = คิดไม่ได้) + เมตรทั้งใบ + จำนวนคนที่ช่วยกันเย็บ + ชนิดที่เย็บ
 type SewRow = Scan & { meters: number | null; total: number; people: number; types: string; src: 'cut' | 'items' | 'none' }
 
@@ -60,28 +59,21 @@ async function loadSewing(): Promise<{ rows: SewRow[]; error: string }> {
   if (error) return { rows: [], error: error.message }
   const nos = [...new Set(scans.map(s => s.order_number).filter(Boolean))]
 
-  // เมตรจากแผนกตัดของใบเดียวกัน (รวมทุกคนที่ตัด)
-  const cut = await fetchByIds<CutRow>(nos, c => supabase.from('production_scans')
-    .select('order_number, meters, meters_calc').eq('stage', 'ตัด').in('order_number', c))
-  const cutTotal = new Map<string, { m: number; types: string }>()
-  for (const r of cut.data) {
-    if (r.meters == null) continue
-    const e = cutTotal.get(r.order_number) ?? { m: 0, types: '' }
-    e.m = round2(e.m + r.meters)
-    if (!e.types) e.types = (r.meters_calc?.lines ?? []).filter(l => l.meters > 0).map(l => l.type).join(', ')
-    cutTotal.set(r.order_number, e)
-  }
-
-  // ใบที่ไม่มีเมตรจากแผนกตัด → คิดจากรายการสินค้า (ออเดอร์ปกติเท่านั้น งานเคลมข้าม)
-  const need = nos.filter(n => !cutTotal.has(n) && !n.startsWith('claim:') && !n.startsWith('id:'))
-  const ord = await fetchByIds<{ order_number: string; items: unknown }>(need, c => supabase.from('order_entries')
-    .select('order_number, items').in('order_number', c))
+  // ยอดเย็บ = สูตรตัวคูณของร้าน (lib/fabricUsage.ts) คิดจากรายการในออเดอร์/ใบเคลมตรงๆ — ไม่อิงยอดตัด (user 7-8 ธ.ค. 69)
+  const ordNos = nos.filter(n => !n.startsWith('claim:') && !n.startsWith('id:'))
+  const claimIds = nos.filter(n => n.startsWith('claim:')).map(n => n.slice(6))
+  const [ord, cl] = await Promise.all([
+    fetchByIds<{ order_number: string; items: unknown }>(ordNos, c => supabase.from('order_entries').select('order_number, items').in('order_number', c)),
+    fetchByIds<{ id: string; items: unknown }>(claimIds, c => supabase.from('claims').select('id, items').in('id', c)),
+  ])
   const itemTotal = new Map<string, { m: number; types: string }>()
-  for (const o of ord.data) {
-    if (itemTotal.has(o.order_number)) continue
-    const c = cutMeters(o.items)
-    if (c.total > 0) itemTotal.set(o.order_number, { m: c.total, types: c.lines.filter(l => l.meters > 0).map(l => l.type).join(', ') })
+  const put = (no: string, items: unknown, isClaim: boolean) => {
+    if (itemTotal.has(no)) return
+    const c = cutMeters(items, { isClaim })
+    if (c.total > 0) itemTotal.set(no, { m: c.total, types: c.lines.filter(l => l.meters > 0).map(l => l.type).join(', ') })
   }
+  for (const o of ord.data) put(o.order_number, o.items, false)
+  for (const c of cl.data) put(`claim:${c.id}`, c.items, true)
 
   // หารตามจำนวนช่างที่สแกนเย็บใบนั้น (นับคนไม่ซ้ำ)
   const people = new Map<string, Set<string>>()
@@ -90,12 +82,12 @@ async function loadSewing(): Promise<{ rows: SewRow[]; error: string }> {
     set.add(s.tech_code || s.tech_name || String(s.id)); people.set(s.order_number, set)
   }
   const rows: SewRow[] = scans.map(s => {
-    const t = cutTotal.get(s.order_number) ?? itemTotal.get(s.order_number)
+    const t = itemTotal.get(s.order_number)
     const n = people.get(s.order_number)?.size || 1
     return { ...s, total: t?.m ?? 0, people: n, meters: t ? round2(t.m / n) : null, types: t?.types ?? '',
-      src: cutTotal.has(s.order_number) ? 'cut' : t ? 'items' : 'none' }
+      src: t ? 'items' : 'none' }
   })
-  return { rows, error: cut.error?.message || ord.error?.message || '' }
+  return { rows, error: ord.error?.message || cl.error?.message || '' }
 }
 
 export default function SewingPage() {
@@ -208,7 +200,7 @@ export default function SewingPage() {
                   )}
                 </td>
                 <td style={{ ...td, fontSize: 11.5, color: 'var(--ink-3)' }}>
-                  {r.types || '—'}{r.src === 'items' && <span style={{ color: 'var(--ink-4)' }}> (ไม่มีสแกนตัด คิดจากรายการ)</span>}
+                  {r.types || '—'}
                 </td>
               </tr>
             ))}

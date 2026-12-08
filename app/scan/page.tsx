@@ -8,13 +8,17 @@ import { readStaffSession, type StaffSession } from '@/lib/staffSession'
 import { reuseQuery } from '@/lib/reuse'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { uploadPackingFile, deletePackingFile, compressImage, addPackingPhotoUrl, removePackingPhotoUrl } from '@/lib/packingPhotos'
-import { cutMeters, round2 } from '@/lib/fabricUsage'
+import { round2 } from '@/lib/fabricUsage'
+import { realCutMeters } from '@/lib/cutFabric'
+
 import { syncStockCut } from '@/lib/stockCut'
 import HubButton from '@/components/HubButton'
 import PhotoViewer from '@/components/PhotoViewer'
 import { useConfirm } from '@/components/ConfirmDialog'
 import { useShipConfirm } from '@/components/ShipConfirm'
 import { isOwnSale, payOf } from '@/lib/orderMoney'
+
+const STOCK_CUT_ON = false   // ตัดสต็อกผ้าอัตโนมัติตอนสแกนตัด (ปิดไว้ก่อน รอใส่ยอดตั้งต้น)
 
 const LS_KEY = 'donna-scan-tech'
 type Tech = { code: string; name: string; stageKey: string }
@@ -412,9 +416,10 @@ function ScanContent() {
   // เขียนเมตรของ "ทุกคน" ใหม่ทั้งชุดทุกครั้ง (RPC set_cut_meters) → ไม่มีทางนับซ้ำ/นับขาด
   // ทำเงียบๆ เบื้องหลัง ไม่ขึ้นอะไรบนหน้าสแกน (user สั่ง: ดูยอดที่เว็บ พนักงาน → ยอดตัดผ้า)
   async function splitCut(scanNo: string, items: unknown, isClaim: boolean) {
-    const c = cutMeters(items, { isClaim })
-    // ตัดสต็อกผ้าตามสีที่ใช้ / คืนสต็อกถ้ายกเลิกสแกนตัดจนไม่เหลือใคร (lib/stockCut.ts) — แยกจาก try ไม่ให้กระทบการบันทึกยอดตัด
-    syncStockCut(scanNo, items, c.lines).catch(() => {})
+    // ยอดตัด = ผ้าที่ตัดจริงตามหน้าผ้า (lib/cutFabric.ts, 8 ธ.ค. 69) · ยอดเย็บแยกไปใช้สูตรตัวคูณเดิม
+    const c = realCutMeters(items, { isClaim })
+    // ตัดสต็อกผ้า (lib/stockCut.ts) — ‼️ ปิดไว้ก่อน (user 8 ธ.ค. 69: สต็อกตั้ง 0 ยังไม่ต้องตัด) เปิดคืนด้วย STOCK_CUT_ON
+    if (STOCK_CUT_ON) syncStockCut(scanNo, items, c.lines).catch(() => {})
     try {
       const { data } = await supabase.from('production_scans')
         .select('tech_code').eq('order_number', scanNo).eq('stage', 'ตัด')

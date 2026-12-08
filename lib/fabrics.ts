@@ -54,10 +54,10 @@ export const FABRIC_LOOKUP: Record<string, FabricMeta> = {
   'HB85': { color_name: 'เทาเข้ม', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '8186-4', shop_name: 'จิงจิง' },
   'HB88': { color_name: 'ขาวครีม', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'KK1', shop_name: 'จิงจิง' },
   'HB87': { color_name: 'ลินินหม่นขาว', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AF23-22', shop_name: 'Asia fabric' },
-  'HB93': { color_name: 'Mocha Mint', fabric_width: 0, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-3', shop_name: '' },
-  'HB94': { color_name: 'Cloud Grey', fabric_width: 0, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-4', shop_name: '' },
-  'HB95': { color_name: 'Soft grey', fabric_width: 0, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-5', shop_name: '' },
-  'HB96': { color_name: 'Charcoal Grey', fabric_width: 0, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-6', shop_name: '' },
+  'HB93': { color_name: 'Mocha Mint', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-3', shop_name: '' },
+  'HB94': { color_name: 'Cloud Grey', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-4', shop_name: '' },
+  'HB95': { color_name: 'Soft grey', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-5', shop_name: '' },
+  'HB96': { color_name: 'Charcoal Grey', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: '777-6', shop_name: '' },
   'SHB91': { color_name: 'Cotton คอตต้อน', fabric_width: 3.40, fabric_type: 'SUPER HIGH BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AZ3401', shop_name: 'Amazing อเมซิ่ง' },
   'SHB92': { color_name: 'Cloud Whisper เทาเมฆ', fabric_width: 3.40, fabric_type: 'SUPER HIGH BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AZ3406', shop_name: 'Amazing อเมซิ่ง' },
   'SHB93': { color_name: 'Stone Echo เทาเข้ม', fabric_width: 3.40, fabric_type: 'SUPER HIGH BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AZ3407', shop_name: 'Amazing อเมซิ่ง' },
@@ -86,8 +86,8 @@ export const FABRIC_LOOKUP: Record<string, FabricMeta> = {
   'B16': { color_name: 'ขาวครีม', fabric_width: 2.80, fabric_type: 'BLACKOUT สูงปกติ หน้าหลังไม่เหมือนกัน', shop_code: '520-16', shop_name: 'จิงจิง' },
   'B85': { color_name: 'เทาเข้ม', fabric_width: 2.80, fabric_type: 'BLACKOUT สูงปกติ หน้าหลังไม่เหมือนกัน', shop_code: '520-29', shop_name: 'จิงจิง' },
   'DS12': { color_name: 'โปร่ง "สีทอง"', fabric_width: 2.80, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '-', shop_name: 'จิงจิง' },
-  'DS13': { color_name: 'โปร่ง"เรียบ"ขาวนวล สูงปกติ', fabric_width: 3.00, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '301-22B', shop_name: 'Cosi' },
-  'DS14': { color_name: 'โปร่ง"เรียบ"ขาวสว่าง สูงปกติ', fabric_width: 3.00, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '301-22A', shop_name: 'Cosi' },
+  'DS13': { color_name: 'โปร่ง"เรียบ"ขาวนวล สูงปกติ', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '301-22B', shop_name: 'Cosi' },
+  'DS14': { color_name: 'โปร่ง"เรียบ"ขาวสว่าง สูงปกติ', fabric_width: 3.20, fabric_type: 'SHEER ผ้าโปร่ง', shop_code: '301-22A', shop_name: 'Cosi' },
   'HB24': { color_name: 'ขาวครีม', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AF23-24', shop_name: 'Asia fabric' },
   'HB25': { color_name: 'อัลมอนด์', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AF23-25', shop_name: 'Asia fabric' },
   'HB26': { color_name: 'ซินนาม่อน', fabric_width: 3.20, fabric_type: 'BLACKOUT สูงพิเศษ หน้าหลังเหมือนกัน', shop_code: 'AF23-26', shop_name: 'Asia fabric' },
@@ -177,17 +177,20 @@ export const cleanColorCode = (v: unknown): string =>
   /[A-Za-z0-9]/.test(String(v ?? '')) ? String(v ?? '').replace(THAI_MARKS, '$1').trim() : String(v ?? '')
 
 // ข้อมูลที่หลุดผิดช่องตอนแปลงข้อความ:
-// - ช่องรหัสมีชื่อสีต่อท้าย ("HB26 ชินนาม่อน ·") → รหัสไว้ช่องรหัส ชื่อย้ายไปช่องชื่อสี
+// - ช่องรหัสมีชื่อสีต่อท้าย ("HB26 ชินนาม่อน ·", "HB25 Almond") → รหัสไว้ช่องรหัส ชื่อย้ายไปช่องชื่อสี
 // - ม่านตาไก่ที่ช่องสีเป็นแค่สีห่วง ("สุ่มสีสัก", "โอ๊ค") → ย้ายไปช่องสีตาไก่
 // - ช่องสีเหลือแค่ "สูงพิเศษ" ไม่มีรหัส → ย้ายไปหมายเหตุ
 export function cleanColorFields<T extends object>(it: T): T {
   const o: Record<string, unknown> = { ...(it as Record<string, unknown>) }
   let code = cleanColorCode(o.color_code)
   let name = String(o.color_name ?? '').trim()
-  const m = code.match(/^([A-Za-z][A-Za-z.\s]{0,6}[\s-]?\d[\w\-/.]*)\s+(.*[ก-ฮ].*)$/)
+  const m = code.match(/^([A-Za-z][A-Za-z.\s]{0,6}[\s-]?\d[\w\-/.]*)\s+(.*(?:[ก-ฮ]|[A-Za-z]{2}).*)$/)
   if (m) {
     code = m[1].trim()
-    if (!name) name = m[2].replace(/^สี/, '').replace(/[\s·,]+$/, '').trim()
+    const rest = m[2].replace(/^สี/, '').replace(/[\s·,]+$/, '').trim()
+    // มีชื่อสีอยู่แล้ว → ส่วนท้ายรหัส (เช่น "( AF23-13 )") เก็บไว้ในหมายเหตุ ไม่ทิ้ง
+    if (!name) name = rest
+    else if (rest && !name.includes(rest)) o.note = [String(o.note ?? '').trim(), rest].filter(Boolean).join(' ')
   }
   if (typeof o.color_code === 'string' || code) o.color_code = code
   if (!code && /ตาไก่/.test(String(o.type ?? ''))) {
