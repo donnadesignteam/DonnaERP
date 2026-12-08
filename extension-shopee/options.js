@@ -1,13 +1,17 @@
 const F = ['server', 'key', 'every', 'user', 'pass']
 const $ = (id) => document.getElementById(id)
 async function load() {
-  const s = await chrome.storage.local.get([...F, 'dry', 'status', 'raws', 'report'])
+  const s = await chrome.storage.local.get([...F, 'dry', 'tiktok', 'ttDry', 'lazada', 'lzDry', 'status', 'raws', 'report'])
   $('server').value = s.server || 'https://donna-erp.vercel.app'
   $('key').value = s.key || ''
   $('every').value = s.every || 15
   $('user').value = s.user || ''
   $('pass').value = s.pass || ''
   $('dry').checked = s.dry !== false
+  $('tiktok').checked = !!s.tiktok
+  $('ttDry').checked = s.ttDry !== false
+  $('lazada').checked = !!s.lazada
+  $('lzDry').checked = s.lzDry !== false
   const st = s.status
   if (st) {
     $('status').textContent = `${new Date(st.at).toLocaleString('th-TH')}\n${st.msg}`
@@ -21,7 +25,7 @@ ${s.report.msg}`
 $('save').onclick = async () => {
   await chrome.storage.local.set({
     server: $('server').value.trim(), key: $('key').value.trim(), every: Number($('every').value) || 15,
-    user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, lastLoginTry: 0,
+    user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, tiktok: $('tiktok').checked, ttDry: $('ttDry').checked, lazada: $('lazada').checked, lzDry: $('lzDry').checked, lastLoginTry: 0,
   })
   await chrome.runtime.sendMessage({ type: 'reschedule' })
   $('save').textContent = 'บันทึกแล้ว ✓'; setTimeout(() => ($('save').textContent = 'บันทึก'), 1500)

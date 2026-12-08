@@ -16,7 +16,9 @@ export const dynamic = 'force-dynamic'
 type InRow = {
   orderNumber: string; customerName?: string; paymentDate?: string; deadline?: string
   price?: number; courier?: string; orderStatus?: string; isDropoff?: boolean; shippedDate?: string
+  noInsert?: boolean   // ใบเก่าจากแท็บจัดส่งแล้ว/สำเร็จ (TikTok) — อัปเดตสถานะได้ แต่ไม่สร้างใหม่
 }
+const PLATFORMS = ['Shopee', 'Tiktok', 'Lazada'] as const
 type Existing = { id: string; order_number: string; entry_date: string | null; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
 
 const isDelivered = (s: string) => s.includes('สำเร็จ') || s.includes('ได้รับสินค้าแล้ว')
@@ -96,13 +98,13 @@ function rowsFromXlsx(b64: string): InRow[] {
   return out
 }
 
-async function logStatus(id: string, status: string, now: string) {
+async function logStatus(id: string, status: string, now: string, bot: string) {
   if (status === 'จัดส่งแล้ว') await markPOReceivedForOrders([id])
   const { data: cur, error } = await supabase.from('order_entries').select('status_history').eq('id', id).maybeSingle()
   if (error) return
   const prev = Array.isArray(cur?.status_history) ? cur.status_history : []
   if (prev.length && prev[prev.length - 1]?.status === status) return
-  await supabase.from('order_entries').update({ status_history: [...prev, { status, at: now, by: 'บอท Shopee' }] }).eq('id', id)
+  await supabase.from('order_entries').update({ status_history: [...prev, { status, at: now, by: bot }] }).eq('id', id)
 }
 
 export async function POST(req: NextRequest) {
@@ -110,7 +112,10 @@ export async function POST(req: NextRequest) {
   if (!key || key.length < 16 || req.headers.get('x-sync-key') !== key) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
-  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean } | null
+  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean; platform?: string } | null
+  // แพลตฟอร์มที่บอทดึงมา (ไม่ส่ง = Shopee แบบเดิม) → ช่อง platform + ชื่อผู้แก้ "บอท Tiktok"
+  const platform = PLATFORMS.find(p => p === body?.platform) ?? 'Shopee'
+  const BOT = `บอท ${platform}`
   const fromReport = typeof body?.xlsx === 'string' && body.xlsx.length > 0
   let inRows: InRow[] = body?.rows ?? []
   if (fromReport) {
@@ -149,7 +154,7 @@ export async function POST(req: NextRequest) {
     const ex = existing.get(r.orderNumber)
     const courier = normalizeCourier(r.courier || '')
     if (!ex) {
-      if (!isSaveable(st)) continue
+      if (r.noInsert || !isSaveable(st)) continue
       const delivered = isDelivered(st)
       // หน้ารายการ Shopee ไม่มีวันชำระเงิน → ใบใหม่ใช้ "วันที่บอทเจอครั้งแรก" (ใบที่ต้องจัดส่งเจอภายใน 15 นาที)
       // ใบเก่าที่ส่งแล้ว/สำเร็จแต่ไม่มีในระบบ ไม่รู้วันจริง → ข้าม ไม่ใส่วันผิด
@@ -169,16 +174,16 @@ export async function POST(req: NextRequest) {
         is_dropoff: !!r.isDropoff, dropoff_at: r.isDropoff ? now : null,
         admin_name: null, technician: null,
         customer_name: r.customerName || null, courier: fullCourier(r.courier || '') || null,
-        shipping_date: null, platform: 'Shopee', items: null, installation_date: null,
-        actor_code: null, actor_name: 'บอท Shopee',
+        shipping_date: null, platform, items: null, installation_date: null,
+        actor_code: null, actor_name: BOT,
         // ประวัติแถวแรก = บอทสร้าง → ใช้แยกว่าใบไหนวันชำระเป็น "วันที่บอทเจอ" ที่ไฟล์รายงานต้องแก้ทับ
-        status_history: [{ status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ', at: now, by: 'บอท Shopee' }],
+        status_history: [{ status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ', at: now, by: BOT }],
       })
       continue
     }
     // ไฟล์รายงานมีวันชำระจริง → แก้ทับวันที่บอทใส่ไว้ตอนเจอ (เฉพาะใบที่บอทสร้าง — ใบที่แอดมินลง/แก้วันเองไม่ยุ่ง)
     const pay = ymd(r.paymentDate)
-    const botMade = Array.isArray(ex.status_history) && ex.status_history[0]?.by === 'บอท Shopee'
+    const botMade = Array.isArray(ex.status_history) && String(ex.status_history[0]?.by ?? '').startsWith('บอท ')
     if (fromReport && pay && botMade && ex.entry_date !== pay) {
       dated.push(r.orderNumber)
       if (!dry) await supabase.from('order_entries').update({ entry_date: pay }).eq('id', ex.id)
@@ -188,19 +193,19 @@ export async function POST(req: NextRequest) {
       if (ex.order_status === 'ยกเลิก') continue
       cancelled.push(r.orderNumber)
       if (dry) continue
-      const { error } = await supabase.from('order_entries').update({ order_status: 'ยกเลิก', updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
-      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'ยกเลิก', now); await logStatus(ex.id, 'ยกเลิก', now) }
+      const { error } = await supabase.from('order_entries').update({ order_status: 'ยกเลิก', updated_at: now, actor_code: null, actor_name: BOT }).eq('id', ex.id)
+      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'ยกเลิก', now); await logStatus(ex.id, 'ยกเลิก', now, BOT) }
       continue
     }
     if (r.isDropoff && !ex.is_dropoff) {
       dropoff.push(r.orderNumber)
-      if (!dry) await supabase.from('order_entries').update({ is_dropoff: true, dropoff_at: now, updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
+      if (!dry) await supabase.from('order_entries').update({ is_dropoff: true, dropoff_at: now, updated_at: now, actor_code: null, actor_name: BOT }).eq('id', ex.id)
     }
     if (isDelivered(st) && ex.order_status !== 'จัดส่งแล้ว' && ex.order_status !== 'ยกเลิก') {
       shipped.push(r.orderNumber)
       if (dry) continue
-      const { error } = await supabase.from('order_entries').update({ order_status: 'จัดส่งแล้ว', shipped_at: r.shippedDate || ex.shipped_at || now, is_urgent: true, updated_at: now, actor_code: null, actor_name: 'บอท Shopee' }).eq('id', ex.id)
-      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'จัดส่งแล้ว', now); await logStatus(ex.id, 'จัดส่งแล้ว', now) }
+      const { error } = await supabase.from('order_entries').update({ order_status: 'จัดส่งแล้ว', shipped_at: r.shippedDate || ex.shipped_at || now, is_urgent: true, updated_at: now, actor_code: null, actor_name: BOT }).eq('id', ex.id)
+      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'จัดส่งแล้ว', now); await logStatus(ex.id, 'จัดส่งแล้ว', now, BOT) }
     }
   }
 

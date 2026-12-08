@@ -1,7 +1,13 @@
 // ทุก 15 นาที: เปิดแท็บ Seller Center (ปักหมุดไว้) วน 4 แท็บสถานะ → content.js อ่านออเดอร์ → ส่งเข้า donnaweb /api/shopee-sync
 const TABS = ['toship', 'shipping', 'completed', 'all']   // all = หาใบที่ "ยกเลิกแล้ว" (type=cancelled ของ Shopee คือหน้าคำขอยกเลิก ห้ามใช้)
 const ORDER_URL = (t) => `https://seller.shopee.co.th/portal/sale/order?type=${t}` + (t === 'toship' ? '&sort_by=ship_by_date_desc' : '')
-const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15 }
+const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true }
+// TikTok Shop: วนแท็บเดียวกับ Shopee ต่อท้ายรอบ · โหมดทดลองแยกจาก Shopee (ttDry)
+const TT_TABS = ['to_ship', 'shipped', 'completed', 'cancellation']
+const TT_URL = (t) => `https://seller-th.tiktok.com/order?tab=${t}&selected_sort=6`
+// Lazada: all = หาใบที่ยกเลิกแล้ว (แท็บ "การยกเลิก" ของ Lazada คือคำขอยกเลิก)
+const LZ_TABS = ['topack', 'shipping', 'deliveryAll', 'all']
+const LZ_URL = (t) => `https://sellercenter.lazada.co.th/apps/order/list?oldVersion=1&status=${t}`
 
 let buffer = new Map()     // orderNumber → row (รอบปัจจุบัน)
 let running = false
@@ -44,46 +50,110 @@ function waitLoaded(tabId, timeout = 45000) {
   })
 }
 
+// ส่งแถวที่อ่านได้เข้า donnaweb → คืนข้อความสรุป
+async function postRows(c, platform, rows, dry) {
+  const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
+    body: JSON.stringify({ rows, dry: !!dry, platform }),
+  })
+  const j = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(`${platform}: ${j.error || `เว็บตอบ ${res.status}`}`)
+  const n = (j.inserted?.length || 0) + (j.shipped?.length || 0) + (j.cancelled?.length || 0) + (j.dropoff?.length || 0)
+  return { n, j, msg: `${platform}${dry ? ' [ทดลอง ไม่ได้บันทึก]' : ''}: อ่าน ${rows.length} ใบ · ใหม่ ${j.inserted?.length || 0} · จัดส่งแล้ว ${j.shipped?.length || 0} · ยกเลิก ${j.cancelled?.length || 0} · drop-off ${j.dropoff?.length || 0}` }
+}
+// เปิดทีละแท็บสถานะ ให้ content.js อ่าน → คืนแถวทั้งหมด หรือ null ถ้าหลุดล็อกอิน
+async function collect(tab, urls, waitMs) {
+  buffer = new Map(); sawLogin = false
+  for (const [url, ms] of urls.map(u => [u, waitMs(u)])) {
+    await chrome.tabs.update(tab.id, { url })
+    await waitLoaded(tab.id)
+    await sleep(ms)
+    if (sawLogin) return null
+  }
+  return [...buffer.values()]
+}
+
+// TikTok ปิดบังชื่อผู้ซื้อในรายการ → กดลูกตาเฉพาะใบใหม่ (ยังไม่มีใน donnaweb) ที่ต้องจัดส่ง แล้วจำชื่อไว้ ไม่กดซ้ำ
+const TT_REVEAL_MAX = 10   // ต่อรอบ
+async function fillTtNames(c, tab, rows) {
+  const { ttNames = {} } = await chrome.storage.local.get('ttNames')
+  for (const r of rows) if (!r.customerName && ttNames[r.orderNumber]) r.customerName = ttNames[r.orderNumber]
+  const need = rows.filter(r => !r.customerName && !r.noInsert && r.orderStatus === 'ที่ต้องจัดส่ง')
+  if (!need.length) return 0
+  const chk = await postRows(c, 'Tiktok', need, true)   // ถามเว็บแบบทดลอง: ใบไหนยังไม่มี
+  const nos = (chk.j.inserted || []).slice(0, TT_REVEAL_MAX)
+  if (!nos.length) return 0
+  await chrome.tabs.update(tab.id, { url: TT_URL('to_ship') })
+  await waitLoaded(tab.id)
+  await sleep(10000)
+  const res = await chrome.tabs.sendMessage(tab.id, { type: 'tt-reveal', nos }).catch(() => null)
+  const names = (res && res.names) || {}
+  const keep = Object.entries({ ...ttNames, ...names }).slice(-300)
+  await chrome.storage.local.set({ ttNames: Object.fromEntries(keep) })
+  for (const r of rows) if (!r.customerName && names[r.orderNumber]) r.customerName = names[r.orderNumber]
+  return Object.keys(names).length
+}
+
 async function runSync() {
   if (running) return
-  running = true; buffer = new Map(); sawLogin = false
+  running = true
+  const msgs = []
+  let bad = false, dryAny = false, total = 0
   try {
     const c = await cfg()
     if (!c.key) { badge('!', '#d97706'); await setStatus({ ok: false, msg: 'ยังไม่ได้ใส่กุญแจ (SHOPEE_SYNC_KEY) ในหน้าตั้งค่า' }); return }
     const tab = await getTab()
-    for (const t of TABS) {
-      await chrome.tabs.update(tab.id, { url: ORDER_URL(t) })
-      await waitLoaded(tab.id)
-      await sleep(t === 'toship' ? 20000 : 10000)   // ให้หน้าโหลดรายการ (toship ต้องรอกดตัวกรอง "ทั้งหมด" ด้วย)
-      if (sawLogin) break
-    }
-    if (sawLogin) {
-      badge('ล็อก', '#dc2626')
-      await setStatus({ ok: false, msg: 'Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง' })
+
+    // ── Shopee ──
+    const rows = await collect(tab, TABS.map(ORDER_URL), u => (/type=toship/.test(u) ? 20000 : 10000))   // toship ต้องรอกดตัวกรอง "ทั้งหมด"
+    if (rows === null) {
+      bad = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
-      return
+    } else if (!rows.length) {
+      bad = true; msgs.push('Shopee: ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)')
+    } else {
+      try {
+        const r = await postRows(c, 'Shopee', rows, c.dry)
+        msgs.push(r.msg); total += r.n; dryAny = dryAny || !!c.dry
+        chrome.notifications.clear('login')
+        await setStatus({ sample: rows.slice(0, 5), result: r.j })
+      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
+      await maybeReport(c, tab, false)
     }
-    const rows = [...buffer.values()]
-    if (!rows.length) {
-      badge('0', '#d97706')
-      await setStatus({ ok: false, msg: 'ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)' })
-      return
+
+    // ── TikTok / Lazada (เปิดในหน้าตั้งค่า) ──
+    const extra = [
+      { on: c.tiktok, platform: 'Tiktok', label: 'TikTok', urls: TT_TABS.map(TT_URL), dry: c.ttDry, site: 'seller-th.tiktok.com' },
+      { on: c.lazada, platform: 'Lazada', label: 'Lazada', urls: LZ_TABS.map(LZ_URL), dry: c.lzDry, site: 'sellercenter.lazada.co.th' },
+    ]
+    for (const x of extra.filter(x => x.on)) {
+      const got = await collect(tab, x.urls, () => 12000)
+      const nid = `${x.platform}-login`
+      if (got === null) {
+        bad = true; msgs.push(`${x.label} หลุดล็อกอิน — ต้องให้คนล็อกอินเอง`)
+        notify(nid, `${x.label} หลุดล็อกอิน`, `เปิดแท็บที่ปักหมุดไว้ ไปที่ ${x.site} แล้วล็อกอินให้หน่อย`)
+        continue
+      }
+      chrome.notifications.clear(nid)
+      if (!got.length) { msgs.push(`${x.label}: ไม่เจอออเดอร์ในหน้า (ยังไม่มีออเดอร์ / หน้าโหลดไม่ทัน / เว็บเปลี่ยนรูปแบบข้อมูล)`); continue }
+      try {
+        if (x.platform === 'Tiktok') {
+          const n = await fillTtNames(c, tab, got).catch(() => 0)
+          if (n) msgs.push(`TikTok: ดูชื่อผู้ซื้อใบใหม่ ${n} ใบ`)
+        }
+        const r = await postRows(c, x.platform, got, x.dry)
+        msgs.push(r.msg); total += r.n; dryAny = dryAny || !!x.dry
+        await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
+      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
-    const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
-      body: JSON.stringify({ rows, dry: !!c.dry }),
-    })
-    const j = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(j.error || `เว็บตอบ ${res.status}`)
-    const n = (j.inserted?.length || 0) + (j.shipped?.length || 0) + (j.cancelled?.length || 0) + (j.dropoff?.length || 0)
-    badge(c.dry ? 'ทด' : (n ? String(n) : ''), c.dry ? '#6b7280' : '#16a34a')
-    await setStatus({ ok: true, dry: !!c.dry, seen: rows.length, result: j, sample: rows.slice(0, 5), msg: `${c.dry ? '[ทดลอง ไม่ได้บันทึก] ' : ''}อ่าน ${rows.length} ใบ · ใหม่ ${j.inserted?.length || 0} · จัดส่งแล้ว ${j.shipped?.length || 0} · ยกเลิก ${j.cancelled?.length || 0} · drop-off ${j.dropoff?.length || 0}` })
-    chrome.notifications.clear('login')
-    await maybeReport(c, tab, false)
+    if (extra.some(x => x.on)) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
+
+    badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
+    await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })
   } catch (e) {
     badge('ERR', '#dc2626')
-    await setStatus({ ok: false, msg: 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e) })
+    await setStatus({ ok: false, msg: 'บอทสะดุด: ' + (e && e.message || e) })
   } finally {
     running = false
   }

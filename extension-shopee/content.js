@@ -100,11 +100,91 @@ function toRows(data) {
   return [...seen.values()]
 }
 
+// ── TikTok Shop (seller-th.tiktok.com/order?tab=...) — /api/fulfillment/order/list ──
+// ช่องที่เทียบกับออเดอร์ที่แอดมินลงแล้ว (8 ธ.ค. 69): main_order_id = เลขออเดอร์ · create_time = วันชำระ
+// latest_rts_time = กำหนดส่ง (deadline) · payment_total/grand_total = ราคา · shipment_provider_info.name = ขนส่ง
+const IS_TT = location.hostname === 'seller-th.tiktok.com'
+const TT_STATUS = { to_ship: 'ที่ต้องจัดส่ง', shipped: 'จัดส่งแล้ว (กำลังส่ง)', completed: 'สำเร็จแล้ว', cancellation: 'ยกเลิกแล้ว' }
+function ttCourier(s) {
+  const t = String(s || '').trim()
+  if (/^j\W*t\b/i.test(t)) return 'J&T Express'
+  if (/flash/i.test(t)) return /bulky/i.test(t) ? 'Flash Express Bulky' : 'Flash Express'
+  if (/spx|shopee/i.test(t)) return 'SPX Express'
+  return t
+}
+function ttRows(data) {
+  const tab = new URLSearchParams(location.search).get('tab') || ''
+  const st = TT_STATUS[tab]
+  if (!st || !/^\/order\/?$/.test(location.pathname)) return []
+  const list = data && data.data && Array.isArray(data.data.main_orders) ? data.data.main_orders : []
+  const old = Date.now() - 7 * 86400_000
+  const out = []
+  for (const o of list) {
+    const tr = o.trade_order_module || {}
+    const sn = String(o.main_order_id || tr.main_order_id || '')
+    if (!/^\d{10,20}$/.test(sn)) continue
+    const dv = (o.delivery_module || [])[0] || {}
+    const created = toDate(tr.create_time)
+    out.push({
+      orderNumber: sn,
+      // ชื่อผู้ซื้อในหน้ารายการถูกปิดบัง (เช่น "5**********y") → เว้นว่างให้แอดมินเติม ไม่ใส่ชื่อปิดบังลงระบบ
+      customerName: /\*/.test(String((o.buyer_info_module || {}).buyer_nickname || '')) ? '' : String((o.buyer_info_module || {}).buyer_nickname || ''),
+      paymentDate: ymd(created),
+      deadline: ymd(toDate(tr.latest_rts_time)),
+      price: Number((dv.payment_total || {}).price_val || ((o.price_module || {}).grand_total || {}).price_val || 0) || 0,
+      courier: ttCourier((dv.shipment_provider_info || {}).name),
+      orderStatus: st,
+      isDropoff: false,
+      shippedDate: '',
+      // แท็บที่ต้องจัดส่ง = ลงใบใหม่ได้ · แท็บอื่นลงใหม่เฉพาะใบไม่เกิน 7 วัน (กันใบเก่าก่อนมีระบบเข้ามาเป็นกอง)
+      noInsert: tab !== 'to_ship' && !(created && created.getTime() > old),
+    })
+  }
+  return out
+}
+
+// ── Lazada (sellercenter.lazada.co.th/apps/order/list?status=...) — mtop.lazada.seller.order.query.list ──
+// เทียบกับออเดอร์ที่แอดมินลง (8 ธ.ค. 69): orderNumber · buyerName · creationTime = วันชำระ · ffrTtsSla = กำหนดส่ง
+// totalRetailPrice = ราคา · ขนส่ง: แอดมินลง "LEX TH" ทุกใบ ยกเว้นของใหญ่ (Flash Bulky)
+const IS_LZ = location.hostname === 'sellercenter.lazada.co.th'
+const LZ_STATUS = { topack: 'ที่ต้องจัดส่ง', shipping: 'จัดส่งแล้ว (กำลังส่ง)', deliveryAll: 'สำเร็จแล้ว' }
+function lzRows(data) {
+  const tab = new URLSearchParams(location.search).get('status') || ''
+  if (!(tab in LZ_STATUS || tab === 'all') || !/^\/apps\/order\/list/.test(location.pathname)) return []
+  const d = data && data.data && data.data.data
+  const list = d && Array.isArray(d.dataSource) ? d.dataSource : []
+  const old = Date.now() - 7 * 86400_000
+  const out = []
+  for (const o of list) {
+    const sn = String(o.orderNumber || '')
+    if (!/^\d{10,20}$/.test(sn)) continue
+    // แท็บทั้งหมด = เก็บเฉพาะใบที่ยกเลิกแล้ว
+    const st = tab === 'all' ? (/cancel/i.test(String(o.tabStatus || '')) ? 'ยกเลิกแล้ว' : '') : LZ_STATUS[tab]
+    if (!st) continue
+    const pk = (o.packages || [])[0] || {}
+    const created = toDate(o.creationTime)
+    out.push({
+      orderNumber: sn,
+      customerName: String(o.buyerName || ''),
+      paymentDate: ymd(created),
+      deadline: ymd(toDate(o.ffrTtsSla)),
+      price: parseFloat(String(o.totalRetailPrice || '0').replace(/,/g, '')) || 0,
+      courier: /bulky/i.test(String(pk.shipmentProviderName || '')) ? 'Flash Express Bulky' : 'LEX TH',
+      orderStatus: st,
+      isDropoff: false,
+      shippedDate: '',
+      // ลงใหม่เฉพาะใบไม่เกิน 7 วันทุกแท็บ — ใบค้างนานใน "ที่ต้องจัดส่ง" ให้คนตัดสินเอง (8 ธ.ค. 69 มี 2 ใบตกหล่นที่ร้านจะขอยกเลิก)
+      noInsert: !(created && created.getTime() > old),
+    })
+  }
+  return out
+}
+
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data || e.data.__donnaShopee !== 1) return
-  const rows = toRows(e.data.data)
+  const rows = IS_TT ? ttRows(e.data.data) : IS_LZ ? lzRows(e.data.data) : toRows(e.data.data)
   const raw = JSON.stringify(e.data.data).slice(0, 30000)
-  chrome.runtime.sendMessage({ type: 'orders', url: e.data.url, tab: new URLSearchParams(location.search).get('type') || '', rows, raw }).catch(() => {})
+  chrome.runtime.sendMessage({ type: 'orders', platform: IS_TT ? 'Tiktok' : IS_LZ ? 'Lazada' : 'Shopee', url: e.data.url, tab: new URLSearchParams(location.search).get(IS_TT ? 'tab' : IS_LZ ? 'status' : 'type') || '', rows, raw }).catch(() => {})
 })
 
 // ── หลุดล็อกอิน → กรอกรหัสที่ตั้งไว้ในหน้าตั้งค่า extension แล้วกดเข้าสู่ระบบ (ครั้งเดียวต่อ 30 นาที) ──
@@ -118,6 +198,7 @@ async function tryLogin() {
   const isLogin = /signin|login/i.test(location.pathname) || location.hostname.startsWith('accounts.')
   if (!isLogin) return
   chrome.runtime.sendMessage({ type: 'login-page', url: location.origin + location.pathname }).catch(() => {})
+  if (!/shopee\.co\.th$/.test(location.hostname)) return   // รหัสที่ตั้งไว้เป็นของ Shopee — หน้าอื่นแค่แจ้งให้คนล็อกอิน
   const { user, pass, lastLoginTry = 0 } = await chrome.storage.local.get(['user', 'pass', 'lastLoginTry'])
   if (!user || !pass || Date.now() - lastLoginTry < 30 * 60_000) return
   for (let i = 0; i < 20; i++) {
@@ -191,7 +272,32 @@ async function doReport() {
   }
   reportStatus('รอไฟล์รายงานนานเกิน 5 นาที')
 }
-chrome.runtime.onMessage.addListener((m) => { if (m && m.type === 'do-report') doReport() })
+
+// ── TikTok: กดลูกตาดูชื่อผู้ซื้อ เฉพาะใบใหม่ที่ background ส่งมา (ไม่กดทุกใบ — TikTok นับจำนวนครั้งที่ดูข้อมูลผู้ซื้อ) ──
+async function ttReveal(nos) {
+  const names = {}
+  for (const no of nos) {
+    const link = [...document.querySelectorAll('a')].find(a => a.textContent.trim() === no)
+    if (!link) continue
+    let row = link
+    for (let i = 0; i < 15 && row; i++) { row = row.parentElement; if (row && row.querySelector('svg[class*="eye_invisible"]')) break }
+    const eye = row && row.querySelector('svg[class*="eye_invisible"]')
+    if (!eye) continue
+    const nameEl = eye.closest('div.flex')?.querySelector('.line-clamp-2') || null
+    ;(eye.parentElement || eye).dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    for (let i = 0; i < 20; i++) {
+      await sleep(250)
+      const t = (nameEl?.textContent || '').trim()
+      if (t && !t.includes('*')) { names[no] = t; break }
+    }
+    await sleep(800)
+  }
+  return names
+}
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m && m.type === 'do-report') doReport()
+  if (m && m.type === 'tt-reveal' && IS_TT) { ttReveal(m.nos || []).then(names => reply({ names })); return true }
+})
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data || e.data.__donnaShopee !== 2) return
   chrome.runtime.sendMessage({ type: 'report-file', b64: e.data.b64, size: e.data.size }).catch(() => {})
