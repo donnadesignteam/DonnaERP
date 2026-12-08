@@ -57,6 +57,7 @@ export function fabricWidthOf(it: It): { fw: number; guess: boolean } {
 const TEXT_WIDTH: [RegExp, number][] = [
   [/midmodern/, 3.2],   // user 8 ธ.ค. 69: mid-modern หน้า 3.20
   [/richy/, 3.2],
+  [/โปร่งหนา/, 3.2],   // โปร่งหนารุ่นใหม่ (user 8 ธ.ค. 69)
   [/linenpie|ลินินพาย/, 3.2],
   [/เรียบ(ขาว)?(นวล|สว่าง)/, 3.2],
   [/ลินิน|linen/, 2.8],  // ลินินร้าน (01/02/03/05 ไม้อ่อน/ครีม) หน้า 2.80 — ไว้ท้ายสุด (Linen Pie/HB87/SHB97 เจอก่อนจากรหัส/กฎบน)
