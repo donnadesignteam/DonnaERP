@@ -2,9 +2,10 @@
 // ‼️ สูตรทั้งหมดมาจากชีทของร้าน (user อธิบายเอง 2 ส.ค. 69) — ห้ามเอาสูตรจากเว็บคำนวณราคามาปน
 //
 // กติกา (ต่อ 1 รายการ):
-//   ตาไก่        ผืนละไม่เกิน 2.00 ม. → ความกว้างรวม × 0.6   ·  ผืนเกิน 2.00 ม. → × 1
+//   ตาไก่        ผืนกว้างต่ำกว่า 2.00 ม. → ความกว้างรวม × 0.6   ·  ผืน 2.00 ม. ขึ้นไป → × 1
 //   ม่านสอด      ความกว้างรวม × 1
-//   ซ่อนหู       ผืนละไม่เกิน 2.00 ม. → × 1                  ·  ผืนเกิน 2.00 ม. → × 1.6
+//   ซ่อนหู       ผืนกว้างต่ำกว่า 2.00 ม. → × 1                  ·  ผืน 2.00 ม. ขึ้นไป → × 1.6
+//   (เส้นแบ่ง 2.00 ม. พอดีนับเป็นผืนใหญ่ — ตรวจกับชีตร้าน 9 ธ.ค. 69: ผืน 2×2 ชีตคิด ×1.6 / ×1)
 //   คอกระเช้า    ความกว้างรวม × 1.6
 //   ม่านจีบ      ความกว้างรวม × 2.2   (ไม่สนว่าผืนกว้างเกิน 2 ม. ไหม)
 //   ลอนตะขอ      ความกว้างรวม × 1.6   (ไม่สนความกว้างต่อผืน)
@@ -65,7 +66,8 @@ const MULT = {
 } as const
 
 const FOLD_PER_PIECE = 6   // ม่านพับ 1 ผืน/ชุด = 6 เมตร
-const BIG_PANEL = 2        // เส้นแบ่ง "ผืนเกิน 2 เมตร"
+const BIG_PANEL = 2        // เส้นแบ่ง "ผืน 2 เมตรขึ้นไป"
+const isBig = (w: number) => w >= BIG_PANEL - 1e-9
 
 // อ่านตัวเลขจากค่าที่อาจเป็นสตริง: "1.50" · "1.69+0.49" (รางต่อโค้ง = บวกกัน) · "ซ2.845*ข3.345"
 export function num(v: number | string | null | undefined): number {
@@ -91,11 +93,11 @@ function isNotFabricWork(t: string): boolean {
 type Kind = { rule: string; mult: number } | { rule: string; perPiece: number }
 
 const eyelet = (big: boolean): Kind => big
-  ? { rule: 'ตาไก่ ผืน>2 ม. ×1', mult: MULT.eyeletBig }
-  : { rule: 'ตาไก่ ผืน≤2 ม. ×0.6', mult: MULT.eyeletSmall }
+  ? { rule: 'ตาไก่ ผืน≥2 ม. ×1', mult: MULT.eyeletBig }
+  : { rule: 'ตาไก่ ผืน<2 ม. ×0.6', mult: MULT.eyeletSmall }
 const hidden = (big: boolean): Kind => big
-  ? { rule: 'ซ่อนหู ผืน>2 ม. ×1.6', mult: MULT.hiddenBig }
-  : { rule: 'ซ่อนหู ผืน≤2 ม. ×1', mult: MULT.hiddenSmall }
+  ? { rule: 'ซ่อนหู ผืน≥2 ม. ×1.6', mult: MULT.hiddenBig }
+  : { rule: 'ซ่อนหู ผืน<2 ม. ×1', mult: MULT.hiddenSmall }
 
 // หาชนิดจาก "ชื่อรายการ" — แหล่งหลัก (แอดมินส่วนใหญ่พิมพ์ชื่อม่านมาครบ)
 function styleFromName(s: string, big: boolean): Kind | null {
@@ -141,7 +143,7 @@ function classify(typeRaw: string, fields: string[], eyeletColor: string, panelW
   if (repair) return { rule: 'งานแก้/เคลม ×1', mult: MULT.repair }
   if (has(t, 'พับ')) return { rule: `ม่านพับ ${FOLD_PER_PIECE} ม./ผืน`, perPiece: FOLD_PER_PIECE }
 
-  const big = panelWidth > BIG_PANEL
+  const big = isBig(panelWidth)
   const fromName = styleFromName(t, big)
   if (fromName) return fromName
   if (eyeletColor.trim()) return eyelet(big)      // มีสีตาไก่ในช่องของมันเอง = ม่านตาไก่แน่นอน
@@ -204,7 +206,7 @@ function inheritKind(list: FabricItem[], lines: CutLine[]): CutLine[] {
   const note = fam === 'ตาไก่' ? ' (ยึดตามม่านตาไก่ในใบเดียวกัน)' : ` (ยึดตาม${fam}ในใบเดียวกัน)`
   return lines.map(l => {
     if (l.skip || l.rule !== 'ไม่รู้ชนิด') return l
-    const k = FAMILY[fam](l.width > BIG_PANEL)
+    const k = FAMILY[fam](isBig(l.width))
     if ('perPiece' in k) return { ...l, rule: k.rule + note, meters: round2(l.qty * k.perPiece), warn: undefined }
     if (l.width <= 0) return { ...l, rule: k.rule + note, warn: 'ไม่มีขนาดกว้าง — ยังไม่นับเมตร' }
     return { ...l, rule: k.rule + note, meters: round2(l.width * l.qty * k.mult), warn: undefined }
