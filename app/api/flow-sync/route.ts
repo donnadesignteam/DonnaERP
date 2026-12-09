@@ -5,7 +5,7 @@ import { supabase } from '@/lib/supabase'
 //   GET  → คำขอที่รออยู่ (flow_requests status=pending ไม่เกิน 30 นาที)
 //   POST { id, ok, text?, paid?, error? } → ส่งผล
 //     kind=qt      : text = ข้อความใบเสนอราคา (หน้าเว็บเอาไปแปลงต่อด้วย /api/parse-order)
-//     kind=receipt : paid = เจอใบเสร็จ/ใบกำกับฯ เลขนี้ใน Flow → ติ๊กค่าวัดหน้างานของนัดหมายเป็น "ชำระแล้ว"
+//     kind=receipt : paid = เจอใบเสร็จ/ใบกำกับฯ เลขนี้ใน FlowAccount → ติ๊กค่าวัดหน้างานของนัดหมายเป็น "ชำระแล้ว"
 export const dynamic = 'force-dynamic'
 
 export async function GET() {
@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     error: ok ? null : (b.error || 'ดึงไม่สำเร็จ'),
     done_at: now,
   }).eq('id', b.id)
-  // ใบเสร็จ: เจอใน Flow → ค่าวัดหน้างานชำระแล้ว (แก้เฉพาะใบที่เลขใบเสร็จยังตรงกับที่ขอเช็ก)
+  // ใบเสร็จ: เจอใน FlowAccount → ค่าวัดหน้างานชำระแล้ว (แก้เฉพาะใบที่เลขใบเสร็จยังตรงกับที่ขอเช็ก)
   if (r.kind === 'receipt' && r.ref_id) {
     const patch: Record<string, unknown> = { receipt_checked_at: now, receipt_note: ok ? (b.paid ? 'พบใน FlowAccount' : 'ไม่พบใน FlowAccount') : (b.error || 'เช็กไม่สำเร็จ') }
     if (ok && b.paid) { patch.payment_status = 'ชำระแล้ว'; patch.updated_at = now }

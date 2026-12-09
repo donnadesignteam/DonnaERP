@@ -55,18 +55,18 @@ const hist = (a: Pick<Appointment, 'status_history'>, status: string, work: stri
   [...(a.status_history ?? []), { status, work, at: new Date().toISOString(), by }]
 
 // ── สแกน QR ของ AP (ช่าง) ──
-export type ApScanAction = 'measure_done' | 'install_ok' | 'install_fix' | 'install_half'
+export type ApScanAction = 'measure_done' | 'measure_fix' | 'measure_half' | 'install_ok' | 'install_fix' | 'install_half'
 export function scanPatch(a: Appointment, action: ApScanAction, by: string | null): Patch {
   const now = new Date().toISOString()
   if (action === 'install_ok')
     return { status: 'เสร็จ', box: 'done', done_at: now, status_history: hist(a, 'เสร็จ', 'ติดตั้ง', by), updated_at: now }
-  // วัดเสร็จ / ติดตั้งไม่สำเร็จ → งานกลับเป็นรอนัดหมาย ล้างวันนัด รอแอดมินตั้งงาน+วันใหม่
-  const status = action === 'measure_done' ? 'เสร็จ' : action === 'install_fix' ? 'รอแก้' : 'เสร็จ50%'
+  // วัดเสร็จ / วัดหรือติดตั้งไม่สำเร็จ → งานกลับเป็นรอนัดหมาย ล้างวันนัด รอแอดมินตั้งงาน+วันใหม่
+  const status = action === 'measure_done' ? 'เสร็จ' : (action === 'install_fix' || action === 'measure_fix') ? 'รอแก้' : 'เสร็จ50%'
   return { status, work_type: 'รอนัดหมาย', appointment_datetime: null, status_history: hist(a, status, a.work_type, by), updated_at: now }
 }
 // สแกนได้ไหม — งานรอนัดหมาย (ยังไม่มีงานให้ทำ) / อยู่ในกล่องงานเสร็จ/ยกเลิก = สแกนไม่ได้
 export const scanActions = (a: Appointment): ApScanAction[] =>
-  a.box !== 'active' ? [] : a.work_type === 'วัดหน้างาน' ? ['measure_done'] : a.work_type === 'ติดตั้ง' ? ['install_ok', 'install_fix', 'install_half'] : []
+  a.box !== 'active' ? [] : a.work_type === 'วัดหน้างาน' ? ['measure_done', 'measure_fix', 'measure_half'] : a.work_type === 'ติดตั้ง' ? ['install_ok', 'install_fix', 'install_half'] : []
 
 // ── แอดมินเปลี่ยนงาน/วันนัด ──
 // ตั้งงานวัด/ติดตั้งหลังงานก่อนหน้า "เสร็จ" → สถานะกลับเป็นรอดำเนินการ · รอแก้/เสร็จ50% คงป้ายไว้จนสแกนติดตั้งสำเร็จ

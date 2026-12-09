@@ -5254,7 +5254,7 @@ ${body}
                       style={{ flex: 1, border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 13, outline: 'none', background: '#fff' }} />
                     <button type="button" onClick={fetchQuotation} disabled={qtBusy || !String(modal.data.quotation_no ?? '').trim()}
                       style={{ border: 'none', borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 600, background: qtBusy ? 'var(--border)' : 'var(--brand)', color: qtBusy ? 'var(--ink-3)' : '#fff', cursor: qtBusy ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
-                      {qtBusy ? 'กำลังดึง…' : 'ดึงจาก Flow'}
+                      {qtBusy ? 'กำลังดึง…' : 'ดึงจาก FlowAccount'}
                     </button>
                   </div>
                   {qtBusy && <div style={{ marginTop: 10 }}><ReadingNotice text="บอทกำลังดึงใบเสนอราคา…" sub="ห้ามบันทึกจนกว่าจะดึงเสร็จ" /></div>}

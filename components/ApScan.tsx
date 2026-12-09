@@ -13,7 +13,7 @@ import { type Appointment, type ApScanAction, scanActions, scanPatch } from '@/l
 const wrap: React.CSSProperties = { minHeight: '100dvh', background: '#0b1220', color: '#fff', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 24, fontFamily: 'Sarabun, -apple-system, "Segoe UI", sans-serif', textAlign: 'center' }
 const card: React.CSSProperties = { background: '#fff', color: '#1a1a1a', borderRadius: 18, padding: 24, width: '100%', maxWidth: 440, boxShadow: '0 10px 40px rgba(0,0,0,0.4)' }
 const btn = (bg: string): React.CSSProperties => ({ width: '100%', border: 'none', borderRadius: 14, padding: '15px 0', fontSize: 17, fontWeight: 800, color: '#fff', background: bg, cursor: 'pointer', marginTop: 10 })
-const LABEL: Record<ApScanAction, string> = { measure_done: 'วัดหน้างานเสร็จ', install_ok: 'ติดตั้งสำเร็จ', install_fix: 'ไม่สำเร็จ · รอแก้', install_half: 'ไม่สำเร็จ · เสร็จ50%' }
+const LABEL: Record<ApScanAction, string> = { measure_done: 'วัดหน้างานสำเร็จ', measure_fix: 'วัดไม่สำเร็จ · รอแก้', measure_half: 'วัดไม่สำเร็จ · เสร็จ50%', install_ok: 'ติดตั้งสำเร็จ', install_fix: 'ไม่สำเร็จ · รอแก้', install_half: 'ไม่สำเร็จ · เสร็จ50%' }
 
 export default function ApScan({ id }: { id: string }) {
   const [ap, setAp] = useState<Appointment | null>(null)
@@ -80,17 +80,19 @@ export default function ApScan({ id }: { id: string }) {
                   {ap.box === 'done' ? 'งานนี้ติดตั้งเสร็จแล้ว' : ap.box === 'cancelled' ? 'นัดหมายนี้ถูกยกเลิกแล้ว' : 'ยังไม่ได้นัดงาน (รอนัดหมาย) — ให้แอดมินตั้งงานและวันนัดก่อน'}
                 </p>
               )
-              if (acts[0] === 'measure_done') return <button style={btn('#2F7D5B')} disabled={busy} onClick={() => run('measure_done')}>{busy ? 'กำลังบันทึก…' : 'วัดหน้างานเสร็จ'}</button>
+              // วัดหน้างาน / ติดตั้ง ใช้ปุ่มชุดเดียวกัน: สำเร็จ · ไม่สำเร็จ → รอแก้ / เสร็จ50%
+              const m = acts[0] === 'measure_done'
+              const word = m ? 'วัดหน้างาน' : 'ติดตั้ง'
               return !failPick ? (
                 <>
-                  <button style={btn('#2F7D5B')} disabled={busy} onClick={() => run('install_ok')}>{busy ? 'กำลังบันทึก…' : 'ติดตั้งสำเร็จ'}</button>
-                  <button style={btn('#C0563F')} disabled={busy} onClick={() => setFailPick(true)}>ติดตั้งไม่สำเร็จ</button>
+                  <button style={btn('#2F7D5B')} disabled={busy} onClick={() => run(m ? 'measure_done' : 'install_ok')}>{busy ? 'กำลังบันทึก…' : `${word}สำเร็จ`}</button>
+                  <button style={btn('#C0563F')} disabled={busy} onClick={() => setFailPick(true)}>{word}ไม่สำเร็จ</button>
                 </>
               ) : (
                 <>
                   <p style={{ marginTop: 14, fontWeight: 700 }}>ไม่สำเร็จเพราะ…</p>
-                  <button style={btn('#C0563F')} disabled={busy} onClick={() => run('install_fix')}>รอแก้</button>
-                  <button style={btn('#9A7BA0')} disabled={busy} onClick={() => run('install_half')}>เสร็จ50%</button>
+                  <button style={btn('#C0563F')} disabled={busy} onClick={() => run(m ? 'measure_fix' : 'install_fix')}>รอแก้</button>
+                  <button style={btn('#9A7BA0')} disabled={busy} onClick={() => run(m ? 'measure_half' : 'install_half')}>เสร็จ50%</button>
                   <button style={{ ...btn('#999'), background: 'transparent', color: '#666', fontWeight: 600 }} onClick={() => setFailPick(false)}>ย้อนกลับ</button>
                 </>
               )
