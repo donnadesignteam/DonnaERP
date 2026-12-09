@@ -137,7 +137,7 @@ export function itemSectionLines(r: PrintableOrder, opts: PrintOpts = {}): Print
       calc.lines.forEach(l => {
         if (l.skip || !(l.meters > 0) || (l.warn && !/หน้าผ้า/.test(l.warn))) return
         const m = `ใช้ผ้า ${l.meters.toFixed(2)} ม.${l.warn ? ' (ไม่รู้หน้าผ้า)' : ''}`
-        cutOf.set(items[l.i], l.tie ? `${m} · สายรวบ ${l.tie.size} ${l.tie.n} เส้น` : l.tie === null ? `${m} · ไม่มีสายรวบ` : m)
+        cutOf.set(items[l.i], l.tie ? `${m} · สายรวบ ${l.tie.size} ${l.tie.n} เส้น` : m)
       })
     }
     const noteOf = (it: RawItem) => (it.note ?? '').trim()
