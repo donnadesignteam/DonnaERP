@@ -74,6 +74,8 @@ function hasDropoff(v, depth = 0) {
   return false
 }
 
+const cancelWho = (s) => /ผู้ซื้อ|buyer/i.test(s) ? 'buyer' : /ระบบ|อัตโนมัติ|system/i.test(s) ? 'system' : ''
+
 function toRows(data) {
   const tab = new URLSearchParams(location.search).get('type') || ''
   if (!/^\/portal\/sale\/order\/?$/.test(location.pathname) || !(tab in TAB_STATUS || tab === 'all')) return []
@@ -92,6 +94,8 @@ function toRows(data) {
       orderStatus: st,
       isDropoff: hasDropoff(card),
       shippedDate: TAB_STATUS[tab] === 'สำเร็จแล้ว' ? (toDate(pick(card, KEYS.delivered))?.toISOString() || '') : '',
+      // ใบยกเลิก: description_value = "ยกเลิกโดยผู้ซื้อ" / "คำขอยกเลิกของผู้ซื้อได้รับการอนุมัติ" / "ยกเลิกอัตโนมัติโดยระบบของ Shopee"
+      cancelBy: tab === 'all' ? cancelWho(String(pick(card, ['description_value'], v => typeof v === 'string' && /ยกเลิก/.test(v)) || '')) : '',
     }
     const had = seen.get(sn)
     // การ์ดเดียวกันอาจมาจากหลาย API — เก็บตัวที่มีข้อมูลครบกว่า
@@ -125,8 +129,12 @@ function ttRows(data) {
     if (!/^\d{10,20}$/.test(sn)) continue
     const dv = (o.delivery_module || [])[0] || {}
     const created = toDate(tr.create_time)
+    // ใบยกเลิก: reverse_from 1 = ผู้ซื้อกดยกเลิก (เหตุผล "ไม่ต้องการแล้ว/มีราคาที่ดีกว่า" ฯลฯ) · เหตุผลมีคำว่าระบบ/อัตโนมัติ = ระบบยกเลิก
+    const rv = (o.reverse_module || [])[0] || {}
+    const ttBy = st !== 'ยกเลิกแล้ว' ? '' : /ระบบ|อัตโนมัติ|หมดเวลา|เกินกำหนด/.test(String(rv.reverse_reason || '')) ? 'system' : rv.reverse_from === 1 ? 'buyer' : ''
     out.push({
       orderNumber: sn,
+      cancelBy: ttBy,
       // ชื่อผู้ซื้อในหน้ารายการถูกปิดบัง (เช่น "5**********y") → เว้นว่างให้แอดมินเติม ไม่ใส่ชื่อปิดบังลงระบบ
       customerName: /\*/.test(String((o.buyer_info_module || {}).buyer_nickname || '')) ? '' : String((o.buyer_info_module || {}).buyer_nickname || ''),
       paymentDate: ymd(created),
@@ -163,8 +171,12 @@ function lzRows(data) {
     if (!st) continue
     const pk = (o.packages || [])[0] || {}
     const created = toDate(o.creationTime)
+    // ใบยกเลิก: เหตุผลขึ้นต้น [Buyer] / [Seller] / [System]
+    let why = ''
+    if (st === 'ยกเลิกแล้ว') JSON.stringify(o, (k, v) => { if (!why && typeof v === 'string' && /^\s*\[(buyer|seller|system)\]/i.test(v)) why = v; return v })
     out.push({
       orderNumber: sn,
+      cancelBy: /^\s*\[buyer\]/i.test(why) ? 'buyer' : /^\s*\[system\]/i.test(why) ? 'system' : '',
       customerName: String(o.buyerName || ''),
       paymentDate: ymd(created),
       deadline: ymd(toDate(o.ffrTtsSla)),

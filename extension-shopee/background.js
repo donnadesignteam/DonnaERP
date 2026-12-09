@@ -1,13 +1,48 @@
 // ทุก 15 นาที: เปิดแท็บ Seller Center (ปักหมุดไว้) วน 4 แท็บสถานะ → content.js อ่านออเดอร์ → ส่งเข้า donnaweb /api/shopee-sync
 const TABS = ['toship', 'shipping', 'completed', 'all']   // all = หาใบที่ "ยกเลิกแล้ว" (type=cancelled ของ Shopee คือหน้าคำขอยกเลิก ห้ามใช้)
 const ORDER_URL = (t) => `https://seller.shopee.co.th/portal/sale/order?type=${t}` + (t === 'toship' ? '&sort_by=ship_by_date_desc' : '')
-const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true }
+const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '' }
 // TikTok Shop: วนแท็บเดียวกับ Shopee ต่อท้ายรอบ · โหมดทดลองแยกจาก Shopee (ttDry)
 const TT_TABS = ['to_ship', 'shipped', 'completed', 'cancellation']
 const TT_URL = (t) => `https://seller-th.tiktok.com/order?tab=${t}&selected_sort=6`
 // Lazada: all = หาใบที่ยกเลิกแล้ว (แท็บ "การยกเลิก" ของ Lazada คือคำขอยกเลิก)
 const LZ_TABS = ['topack', 'shipping', 'deliveryAll', 'all']
 const LZ_URL = (t) => `https://sellercenter.lazada.co.th/apps/order/list?oldVersion=1&status=${t}`
+
+// LINE: ใบที่บอทย้ายเป็นยกเลิก → ตอบกลับโพสต์ออเดอร์ในห้องแชทกลุ่ม (หน้าแชท LINE OA ที่ล็อกอินในเครื่องนี้ · ข้อความจากหน้าแชทไม่กินโควตา)
+const TH_MONTH = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.']
+function lineText(n) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(n.date || '')
+  const head = m ? `${Number(m[3])} ${TH_MONTH[Number(m[2]) - 1]} ${m[1]}` : ''
+  const word = n.by === 'buyer' ? 'ลูกค้ายกเลิกเองค่ะ' : n.by === 'system' ? 'ยกเลิกโดยระบบค่ะ' : 'ยกเลิกค่ะ'
+  return [head, `${n.platform}: ${n.name || ''}`.trim(), n.no, '', `❌❌${word}❌❌`].filter((l, i) => i > 0 || l).join('\n')
+}
+async function queueLine(notes) {
+  if (!notes || !notes.length) return
+  const { lineQueue = [] } = await chrome.storage.local.get('lineQueue')
+  for (const n of notes) if (!lineQueue.some(q => q.no === n.no)) lineQueue.push({ ...n, tries: 0 })
+  await chrome.storage.local.set({ lineQueue })
+}
+async function runLine(c, tab, msgs) {
+  const { lineQueue = [] } = await chrome.storage.local.get('lineQueue')
+  if (!c.line || !lineQueue.length) return false
+  if (!/^https:\/\/chat\.line\.biz\/.+\/chat\/./.test(c.lineUrl || '')) { msgs.push('LINE: ยังไม่ได้ใส่ลิงก์ห้องแชทกลุ่มในหน้าตั้งค่า'); return false }
+  let sent = 0, skip = 0
+  const left = []
+  for (const n of lineQueue) {
+    await chrome.tabs.update(tab.id, { url: c.lineUrl })   // เปิดห้องใหม่ทุกใบ หน้าจะได้สะอาด
+    await waitLoaded(tab.id)
+    await sleep(5000)
+    const r = await chrome.tabs.sendMessage(tab.id, { type: 'line-reply', no: n.no, text: lineText(n) }).catch(e => ({ ok: false, err: String(e && e.message || e) }))
+    if (r && r.ok) { if (r.skipped) skip++; else sent++; continue }
+    n.tries = (n.tries || 0) + 1
+    if (n.tries < 3) left.push(n)
+    msgs.push(`LINE: แจ้งยกเลิก ${n.no} ไม่สำเร็จ (${(r && r.err) || 'ไม่ทราบสาเหตุ'})${n.tries < 3 ? ' จะลองใหม่รอบหน้า' : ' เลิกลองแล้ว'}`)
+  }
+  await chrome.storage.local.set({ lineQueue: left })
+  if (sent || skip) msgs.push(`LINE: แจ้งยกเลิก ${sent} ใบ${skip ? ` · มีคนแจ้งแล้ว ${skip} ใบ` : ''}`)
+  return true
+}
 
 let buffer = new Map()     // orderNumber → row (รอบปัจจุบัน)
 let running = false
@@ -118,6 +153,7 @@ async function runSync() {
       try {
         const r = await postRows(c, 'Shopee', rows, c.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!c.dry
+        await queueLine(r.j.cancelNotes)
         chrome.notifications.clear('login')
         await setStatus({ sample: rows.slice(0, 5), result: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
@@ -150,10 +186,12 @@ async function runSync() {
         }
         const r = await postRows(c, x.platform, got, x.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!x.dry
+        await queueLine(r.j.cancelNotes)
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
-    if (extra.some(x => x.on)) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
+    const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
+    if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
     badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
     await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })
@@ -195,6 +233,7 @@ async function maybeReport(c, tab, force) {
     const j = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(j.error || `เว็บตอบ ${res.status}`)
     await chrome.storage.local.set({ reportTry: { date: today, n: 9, done: true } })
+    await queueLine(j.cancelNotes)   // ส่งเข้า LINE รอบ 15 นาทีถัดไป
     await setReport(`${c.dry ? '[ทดลอง ไม่ได้บันทึก] ' : ''}อ่าน ${j.seen || 0} ใบ · ใหม่ ${j.inserted?.length || 0} · จัดส่งแล้ว ${j.shipped?.length || 0} · ยกเลิก ${j.cancelled?.length || 0} · drop-off ${j.dropoff?.length || 0} · แก้วันชำระ ${j.dated?.length || 0}`)
   } catch (e) {
     await setReport('ส่งรายงานเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e))

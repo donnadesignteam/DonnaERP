@@ -17,7 +17,10 @@ type InRow = {
   orderNumber: string; customerName?: string; paymentDate?: string; deadline?: string
   price?: number; courier?: string; orderStatus?: string; isDropoff?: boolean; shippedDate?: string
   noInsert?: boolean   // ใบเก่าจากแท็บจัดส่งแล้ว/สำเร็จ (TikTok) — อัปเดตสถานะได้ แต่ไม่สร้างใหม่
+  cancelBy?: 'buyer' | 'system' | ''   // ใครยกเลิก (อ่านจากหน้ารายการ) → ใช้เขียนข้อความแจ้งเข้า LINE
 }
+// ใบที่บอทเพิ่งย้ายเป็นยกเลิก → extension เอาไปตอบกลับโพสต์ออเดอร์ในกลุ่ม LINE
+type CancelNote = { no: string; platform: string; name: string; date: string | null; by: string }
 const PLATFORMS = ['Shopee', 'Tiktok', 'Lazada'] as const
 type Existing = { id: string; order_number: string; entry_date: string | null; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
 
@@ -147,6 +150,7 @@ export async function POST(req: NextRequest) {
 
   const now = new Date().toISOString()
   const inserted: string[] = [], dropoff: string[] = [], shipped: string[] = [], cancelled: string[] = [], dated: string[] = []
+  const cancelNotes: CancelNote[] = []
   const insertPayload: Record<string, unknown>[] = []
 
   for (const r of byNo.values()) {
@@ -196,7 +200,10 @@ export async function POST(req: NextRequest) {
       cancelled.push(r.orderNumber)
       if (dry) continue
       const { error } = await supabase.from('order_entries').update({ order_status: 'ยกเลิก', updated_at: now, actor_code: null, actor_name: BOT }).eq('id', ex.id)
-      if (!error) { await syncWorkStatus(ex.order_number, ex.customer_name, 'ยกเลิก', now); await logStatus(ex.id, 'ยกเลิก', now, BOT) }
+      if (!error) {
+        await syncWorkStatus(ex.order_number, ex.customer_name, 'ยกเลิก', now); await logStatus(ex.id, 'ยกเลิก', now, BOT)
+        cancelNotes.push({ no: ex.order_number, platform, name: ex.customer_name || r.customerName || '', date: ex.entry_date, by: r.cancelBy || '' })
+      }
       continue
     }
     if (r.isDropoff && !ex.is_dropoff) {
@@ -215,5 +222,5 @@ export async function POST(req: NextRequest) {
     const { error } = await supabase.from('order_entries').insert(insertPayload)
     if (error) return NextResponse.json({ error: `เพิ่มออเดอร์ไม่สำเร็จ: ${error.message}`, dropoff, shipped, cancelled }, { status: 500 })
   }
-  return NextResponse.json({ ok: true, dry, fromReport, seen: nos.length, inserted, dropoff, shipped, cancelled, dated })
+  return NextResponse.json({ ok: true, dry, fromReport, seen: nos.length, inserted, dropoff, shipped, cancelled, dated, cancelNotes })
 }
