@@ -312,6 +312,13 @@ async function ttReveal(nos) {
 }
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m && m.type === 'do-report') doReport()
+  // Shopee: กดหน้าถัดไป (ใบพร้อมส่งกำหนดส่งสั้น ตกไปหน้าท้ายๆ) → hook ดักคำตอบหน้าใหม่เอง
+  if (m && m.type === 'next-page' && !IS_TT && !IS_LZ) {
+    const b = document.querySelector('.eds-pager__button-next')
+    const ok = !!b && !b.disabled && !/disabled/.test(b.className)
+    if (ok) b.click()
+    reply({ ok })
+  }
   if (m && m.type === 'tt-reveal' && IS_TT) { ttReveal(m.nos || []).then(names => reply({ names })); return true }
 })
 window.addEventListener('message', (e) => {

@@ -118,6 +118,14 @@ async function collect(tab, urls, waitMs) {
     await waitLoaded(tab.id)
     await sleep(ms)
     if (sawLogin) return null
+    // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
+    if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
+      for (let p = 0; p < 15; p++) {
+        const r = await chrome.tabs.sendMessage(tab.id, { type: 'next-page' }).catch(() => null)
+        if (!r || !r.ok) break
+        await sleep(5000)
+      }
+    }
   }
   return [...buffer.values()]
 }
