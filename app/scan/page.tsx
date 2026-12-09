@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useSearchParams } from 'next/navigation'
+import ApScan from '@/components/ApScan'
 import { supabase } from '@/lib/supabase'
 import { STAGES, stageByKey } from '@/lib/staff'
 import { readStaffSession, type StaffSession } from '@/lib/staffSession'
@@ -87,6 +88,12 @@ function extractOrder(text: string): string {
 // ดึง id ของ "งานเคลม" จาก QR ใบเคลม (ฝัง ?c=<uuid>) — คนละตารางกับออเดอร์ (claims)
 function extractClaimId(text: string): string {
   const m = String(text).match(/[?&]c=([0-9a-f-]{36})/i)
+  return m ? m[1] : ''
+}
+
+// QR ของนัดหมาย AP (?ap=<uuid>) → หน้าสแกน AP แยก (components/ApScan.tsx)
+function extractApId(text: string): string {
+  const m = String(text).match(/[?&]ap=([0-9a-f-]{36})/i)
   return m ? m[1] : ''
 }
 
@@ -218,11 +225,14 @@ function ScanContent() {
     }
     // ไปหน้า /use ด้วย origin ของเครื่องนี้ (ใบที่ปริ้นจากเครื่อง dev ชี้ localhost) — หน้า /use บันทึกว่าใครเอาไปใช้ ไม่เดินสถานะงาน
     if (useQ) { window.location.href = `/use?${useQ}`; return }
+    // QR นัดหมาย AP → หน้ากดผลวัด/ติดตั้ง (ไม่เดินสถานะผลิต)
+    const apId = extractApId(decoded)
+    if (apId && modeRef.current !== 'barcode') { window.location.href = `/scan?ap=${apId}`; return }
 
     // ---- โหมดสแกน QR เลขพัสดุ ----
     if (modeRef.current === 'barcode') {
       // กันสแกนโดน QR ใบออเดอร์/ใบเคลมของร้านเอง (ตอนนี้สแกน QR ทั้งคู่ จ่อผิดใบได้ง่าย)
-      if (extractId(decoded) || extractClaimId(decoded) || /[?&]o=/.test(decoded)) {
+      if (extractId(decoded) || extractClaimId(decoded) || extractApId(decoded) || /[?&]o=/.test(decoded)) {
         setShipMsg('อันนี้คือ QR ใบออเดอร์ — ให้จ่อ QR บนใบปะหน้าพัสดุ')
         setTimeout(() => setShipMsg(''), 2200)
         setTimeout(() => { try { html5.resume() } catch {}; busyRef.current = false }, 1100)
@@ -605,6 +615,8 @@ function ScanContent() {
     const stage = resolveStage(t.stageKey)
     if (!stage) { setPhase('error'); setMsg('ไม่พบแผนกของผู้ใช้ กรุณาตั้งค่าใหม่'); return null }
     if (!id && !ord) { setPhase('noorder'); setMsg(''); return null }
+    // ระบบนัดหมายใหม่: ติดตั้งเสร็จ/ไม่เสร็จ สแกนที่ QR ของ AP เท่านั้น — QR ออเดอร์ IN สแกนได้แค่ขั้นผลิต
+    if (t.stageKey === 'install') { setPhase('error'); setMsg('งานติดตั้งต้องสแกน QR ของนัดหมาย (AP) — QR ของออเดอร์ IN สแกนได้แค่ ตัด / เย็บ / งานเสร็จ'); return null }
     setUploadedCnt({}); setUploadErr(''); setPhotos([]); photoOwnerRef.current = null; setJoinInfo(null); askJoinRef.current = false
     setPhase('working')
     // ช่างติดตั้ง: RPC แยก — เช็กว่าเป็นงานติดตั้ง แล้วตั้งสถานะติดตั้งสำเร็จ (sql/install_scan.sql)
@@ -1165,11 +1177,16 @@ function Result({ phase, order, msg, stage, onUndo, undoing, joinInfo, onJoin, o
   return null
 }
 
+function ScanRouter() {
+  const ap = (useSearchParams().get('ap') || '').trim()
+  return ap ? <ApScan id={ap} /> : <ScanContent />
+}
+
 export default function ScanPage() {
   return (
     <>
       <Suspense fallback={<div style={centerWrap}><div style={{ opacity: 0.6 }}>กำลังโหลด…</div></div>}>
-        <ScanContent />
+        <ScanRouter />
       </Suspense>
     </>
   )

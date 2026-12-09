@@ -1,7 +1,7 @@
 // ทุก 15 นาที: เปิดแท็บ Seller Center (ปักหมุดไว้) วน 4 แท็บสถานะ → content.js อ่านออเดอร์ → ส่งเข้า donnaweb /api/shopee-sync
 const TABS = ['toship', 'shipping', 'completed', 'all']   // all = หาใบที่ "ยกเลิกแล้ว" (type=cancelled ของ Shopee คือหน้าคำขอยกเลิก ห้ามใช้)
 const ORDER_URL = (t) => `https://seller.shopee.co.th/portal/sale/order?type=${t}` + (t === 'toship' ? '&sort_by=ship_by_date_desc' : '')
-const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '' }
+const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '', flow: false }
 // TikTok Shop: วนแท็บเดียวกับ Shopee ต่อท้ายรอบ · โหมดทดลองแยกจาก Shopee (ttDry)
 const TT_TABS = ['to_ship', 'shipped', 'completed', 'cancellation']
 const TT_URL = (t) => `https://seller-th.tiktok.com/order?tab=${t}&selected_sort=6`
@@ -290,3 +290,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     schedule(); reply({ ok: true })
   }
 })
+
+
+// FlowAccount: ดึงใบเสนอราคา/เช็กใบเสร็จ (flow.js)
+importScripts('flow.js')

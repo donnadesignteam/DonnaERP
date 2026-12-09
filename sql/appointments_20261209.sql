@@ -46,6 +46,7 @@ create policy appointments_all on public.appointments for all using (true) with 
 
 alter table public.order_entries add column if not exists appointment_id uuid references public.appointments(id) on delete set null;
 alter table public.order_entries add column if not exists quotation_no text;
+alter table public.order_entries add column if not exists export_to text;   -- ส่งออก: 'ลูกค้า' หรือชื่อช่าง
 create index if not exists order_entries_appointment_idx on public.order_entries(appointment_id);
 
 create table if not exists public.flow_requests (

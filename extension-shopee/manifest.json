@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Donna Shopee Sync",
-  "version": "1.10",
-  "description": "ดึงออเดอร์ Shopee + TikTok Shop + Lazada เข้า donnaweb อัตโนมัติทุก 15 นาที + แจ้งยกเลิกเข้า LINE",
+  "version": "1.11",
+  "description": "ดึงออเดอร์ Shopee + TikTok Shop + Lazada เข้า donnaweb อัตโนมัติทุก 15 นาที + แจ้งยกเลิกเข้า LINE + ดึงใบเสนอราคา/เช็กใบเสร็จ FlowAccount",
   "background": {
     "service_worker": "background.js"
   },
@@ -10,7 +10,8 @@
     "alarms",
     "storage",
     "tabs",
-    "notifications"
+    "notifications",
+    "scripting"
   ],
   "host_permissions": [
     "https://seller.shopee.co.th/*",
@@ -18,7 +19,10 @@
     "https://sellercenter.lazada.co.th/*",
     "https://chat.line.biz/*",
     "https://donna-erp.vercel.app/*",
-    "http://localhost:3000/*"
+    "http://localhost:3000/*",
+    "https://advance.flowaccount.com/*",
+    "https://api-core-canary.flowaccount.com/*",
+    "http://localhost:3005/*"
   ],
   "action": {
     "default_title": "Donna Shopee Sync",
@@ -26,6 +30,16 @@
   },
   "options_page": "options.html",
   "content_scripts": [
+    {
+      "matches": [
+        "https://advance.flowaccount.com/*"
+      ],
+      "js": [
+        "flow-hook.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
     {
       "matches": [
         "https://seller.shopee.co.th/*",
