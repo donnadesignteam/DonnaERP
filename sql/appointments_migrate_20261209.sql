@@ -61,7 +61,7 @@ select 'AP' || lpad(rn::text, 4, '0'),
 
 update public.order_entries o set appointment_id = a.id
   from public.appointments a join public.installations i on i.id = a.legacy_installation_id
- where i.source_order_id = o.id;
+ where i.source_order_id::text = o.id::text;
 
 -- ตัวนับเลข AP ต่อจากที่ย้ายมา
 insert into public.serial_counters(kind, last_no)
