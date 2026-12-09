@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
   },
   // unpdf (อ่านข้อความจาก PDF ใบเสนอราคา) ต้องรันแบบ external ไม่ให้ bundler แตะ ไม่งั้น worker ของ pdfjs พังตอน build
   serverExternalPackages: ['unpdf'],
+  // ทดสอบสแกน QR จากมือถือในวง Wi-Fi เดียวกัน (http://192.168.x.x:3005) — มีผลเฉพาะ next dev
+  allowedDevOrigins: ['192.168.*.*', '10.*.*.*'],
   async rewrites() {
     return [
       { source: '/rail', destination: `${RAIL}/` },

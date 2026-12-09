@@ -293,7 +293,13 @@ export default function AppointmentsPage() {
   }
 
   // ── ปริ้นใบนัด + QR (สแกนแล้วไปหน้า /scan?ap=<id>) ──
-  const scanUrl = (a: Appointment) => `${window.location.origin}/scan?ap=${a.id}`
+  // บน localhost: QR ชี้ไป IP เครื่องในวง Wi-Fi แทน (มือถือเปิด localhost ไม่ได้) — /api/lan-origin
+  const [lanOrigin, setLanOrigin] = useState<string | null>(null)
+  useEffect(() => {
+    if (!/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)) return
+    fetch('/api/lan-origin').then(r => r.json()).then(j => setLanOrigin(j.origin ?? null)).catch(() => {})
+  }, [])
+  const scanUrl = (a: Appointment) => `${lanOrigin ?? window.location.origin}/scan?ap=${a.id}`
   const printAp = async (a: Appointment) => {
     const win = window.open('', '_blank', 'width=1200,height=750')
     if (!win) { setError('เบราว์เซอร์บล็อก popup — โปรดอนุญาต popup เพื่อปริ้น'); return }
