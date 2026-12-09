@@ -7,7 +7,7 @@ import { OUTSIDE_PLATFORMS } from '@/lib/orderTabs'
 import { moneyLines, baht, type MoneyOrder } from '@/lib/orderMoney'
 import { realCutMeters } from '@/lib/cutFabric'
 
-export type PrintLine = { t: string; rail?: boolean }
+export type PrintLine = { t: string; rail?: boolean; small?: boolean }   // small = บรรทัดใช้ผ้า/สายรวบ (ตัวเล็กกว่ารายการ)
 
 // ช่องที่ใบออเดอร์ใช้ — เขียนแบบหลวมๆ ให้ Entry ของหน้าออเดอร์และแถวที่ดึงตรงจาก order_entries ใส่ได้ทั้งคู่
 export type PrintableOrder = MoneyOrder & {
@@ -158,7 +158,7 @@ export function itemSectionLines(r: PrintableOrder, opts: PrintOpts = {}): Print
           const t = ls.length === 1 && notes.length ? `${ln.t} (${notes.join(' ')})` : ln.t
           push(o.indent && ls.length > 1 ? `   ${t}` : t, ln.rail)
           const cut = cutOf.get(run[bi])
-          if (cut) push(`${o.indent ? '      ' : '   '}${cut}`)
+          if (cut) lines.push({ t: `${o.indent ? '      ' : '   '}${cut}`, small: true })
         })
         const seen = new Set<string>()
         run.forEach(it => { const k = (it.outsource ?? '').trim(); if (!seen.has(k)) { seen.add(k); pushOutsource(it) } })
@@ -211,11 +211,13 @@ export function formatOrderText(r: PrintableOrder): string {
 
 // เวอร์ชัน HTML สำหรับปริ้น: บรรทัดของราง = สีแดง
 export function formatOrderHtml(r: PrintableOrder, opts: PrintOpts = {}): string {
-  return formatOrderLines(r, opts).map(l => (l.rail ? `<span class="rail">${escPrintHtml(l.t)}</span>` : escPrintHtml(l.t))).join('\n')
+  return formatOrderLines(r, opts).map(l => lineHtml(l)).join('\n')
 }
 
+const lineHtml = (l: PrintLine) => (l.rail ? `<span class="rail">${escPrintHtml(l.t)}</span>` : l.small ? `<span class="cut">${escPrintHtml(l.t)}</span>` : escPrintHtml(l.t))
+
 export function linesToHtml(lines: PrintLine[]): string {
-  return lines.map(l => (l.rail ? `<span class="rail">${escPrintHtml(l.t)}</span>` : escPrintHtml(l.t))).join('\n')
+  return lines.map(l => lineHtml(l)).join('\n')
 }
 
 // CSS + หน้าต่างปริ้นแบบ "ฟอร์ม" (ก้อนข้อความ + QR) — หน้าตาเดียวกับใบปริ้นในหมวดออเดอร์
@@ -233,6 +235,7 @@ export function openFormPrintWindow(blocks: { html: string; qr?: string }[], tit
   body { font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; font-size: 12px; color: #000; margin: 0; padding: 16px; }
   pre.copy { font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; font-size: 16px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; margin: 0; }
   pre.copy .rail { color: #c00; }
+  pre.copy .cut { font-size: 13px; }
   .order { display: block; break-inside: avoid; page-break-inside: avoid; padding-bottom: 28px; margin-bottom: 28px; border-bottom: 1px dashed #b0b0b0; }
   .order:last-child { padding-bottom: 0; margin-bottom: 0; border-bottom: none; }
   .qr-box { display: inline-block; text-align: center; margin-top: 14px; }

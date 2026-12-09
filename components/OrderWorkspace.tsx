@@ -2687,6 +2687,7 @@ ${printTableHtml(toPrint, printCols.pick(printColDefs()))}`
   .dg { color: #006000; font-weight: 700; }
   pre.copy { font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; font-size: 16px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; margin: 0; }
   pre.copy .rail { color: #c00; }
+  pre.copy .cut { font-size: 13px; }
   /* ต้องเป็น block — break-inside: avoid ไม่ทำงานบน flex container (Chromium) ทำให้ออเดอร์โดนตัดข้ามหน้า
      avoid = ออเดอร์ไหนไม่พอที่ท้ายหน้า ยกไปขึ้นหน้าใหม่ทั้งใบ */
   .order { display: block; break-inside: avoid; page-break-inside: avoid; padding-bottom: 28px; margin-bottom: 28px; border-bottom: 1px dashed #b0b0b0; }
