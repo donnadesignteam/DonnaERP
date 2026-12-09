@@ -5,6 +5,7 @@ import { itemBlockLines, itemPrice, splitPullItems, pullRuns, type RawItem } fro
 import { effShipping } from '@/lib/shipping'
 import { OUTSIDE_PLATFORMS } from '@/lib/orderTabs'
 import { moneyLines, baht, type MoneyOrder } from '@/lib/orderMoney'
+import { realCutMeters } from '@/lib/cutFabric'
 
 export type PrintLine = { t: string; rail?: boolean }
 
@@ -30,8 +31,9 @@ export type PrintableOrder = MoneyOrder & {
   admin_name?: string | null
 }
 
-// opts.noMoney = ไม่ใส่บรรทัดยอดเงิน (ใบใช้ของ)
-export function formatOrderLines(r: PrintableOrder, opts: { noMoney?: boolean } = {}): PrintLine[] {
+// opts.noMoney = ไม่ใส่บรรทัดยอดเงิน (ใบใช้ของ) · opts.cut = ใต้รายการผ้าขึ้น "ใช้ผ้า … ม. · สายรวบ …" (ใบปริ้นเท่านั้น ไม่ใส่ตอนคัดลอก)
+export type PrintOpts = { noMoney?: boolean; cut?: boolean }
+export function formatOrderLines(r: PrintableOrder, opts: PrintOpts = {}): PrintLine[] {
   const lines: PrintLine[] = []
   const push = (t: string, rail = false) => lines.push({ t, rail })
 
@@ -96,7 +98,7 @@ export function formatOrderLines(r: PrintableOrder, opts: { noMoney?: boolean } 
 }
 
 // ส่วนรายการสินค้าของใบคัดลอก/ปริ้น (📍ห้อง · ฝั่งดึง · ผ้าโปร่ง · ราคาท้ายบรรทัด) — แยกออกมาให้บอท LINE ใช้หน้าตาเดียวกัน (app/api/item-lines)
-export function itemSectionLines(r: PrintableOrder, opts: { noMoney?: boolean } = {}): PrintLine[] {
+export function itemSectionLines(r: PrintableOrder, opts: PrintOpts = {}): PrintLine[] {
   const lines: PrintLine[] = []
   const push = (t: string, rail = false) => lines.push({ t, rail })
   if (r.items && r.items.length > 0) {
@@ -127,6 +129,17 @@ export function itemSectionLines(r: PrintableOrder, opts: { noMoney?: boolean } 
     }
     // ฝั่งดึงรวมในรายการเดียว ("2 ชุด ดึงขวา1 ดึงซ้าย1") → แตกเป็นบรรทัดละฝั่ง เหมือนลงแยกรายการ
     const items = splitPullItems(r.items)
+    // เมตรผ้าที่ต้องตัด + สายรวบ ต่อรายการ (สูตรเดียวกับยอดตัด lib/cutFabric.ts) — user ขอ 9 ธ.ค. 69 แยกทีละรายการ ไม่รวมทั้งใบ
+    // ราง/อุปกรณ์ · ผ้าลูกค้าส่งมาเอง · อ่านแบบม่าน/ขนาดไม่ออก → ไม่ขึ้นบรรทัดนี้
+    const cutOf = new Map<RawItem, string>()
+    if (opts.cut) {
+      const calc = realCutMeters(items, { notes: r.notes })
+      calc.lines.forEach(l => {
+        if (l.skip || !(l.meters > 0) || (l.warn && !/หน้าผ้า/.test(l.warn))) return
+        const m = `ใช้ผ้า ${l.meters.toFixed(2)} ม.${l.warn ? ' (ไม่รู้หน้าผ้า)' : ''}`
+        cutOf.set(items[l.i], l.tie ? `${m} · สายรวบ ${l.tie.size} ${l.tie.n} เส้น` : l.tie === null ? `${m} · ไม่มีสายรวบ` : m)
+      })
+    }
     const noteOf = (it: RawItem) => (it.note ?? '').trim()
     // รายการที่มีฝั่งดึงและหัวรายการ (ชนิด/สี) เหมือนกัน ติดกัน → ขึ้นหัวครั้งเดียว แล้วตามด้วยบรรทัดขนาดของแต่ละฝั่ง (ซ้ายก่อนขวา)
     // indent = แบบแยกตามห้อง: ชื่อชนิดชิดซ้าย บรรทัดอื่นเยื้อง 3 ช่อง
@@ -140,10 +153,12 @@ export function itemSectionLines(r: PrintableOrder, opts: { noMoney?: boolean } 
           const t = li === 0 && notes.length ? `${ln.t} (${notes.join(' ')})` : ln.t
           push(o.indent && li > 0 ? `   ${t}` : t, ln.rail)
         })
-        blocks.forEach(ls => {
+        blocks.forEach((ls, bi) => {
           const ln = ls[ls.length - 1]
           const t = ls.length === 1 && notes.length ? `${ln.t} (${notes.join(' ')})` : ln.t
           push(o.indent && ls.length > 1 ? `   ${t}` : t, ln.rail)
+          const cut = cutOf.get(run[bi])
+          if (cut) push(`${o.indent ? '      ' : '   '}${cut}`)
         })
         const seen = new Set<string>()
         run.forEach(it => { const k = (it.outsource ?? '').trim(); if (!seen.has(k)) { seen.add(k); pushOutsource(it) } })
@@ -165,7 +180,10 @@ export function itemSectionLines(r: PrintableOrder, opts: { noMoney?: boolean } 
         let head = p
         if (hasRoom && p && list.length > 1) {
           const shared = noteOf(list[0])
-          if (shared && list.every(it => noteOf(it) === shared)) { head = `${p} ${shared}`; list = list.map(it => ({ ...it, note: '' })) }
+          if (shared && list.every(it => noteOf(it) === shared)) {
+            head = `${p} ${shared}`
+            list = list.map(it => { const c = { ...it, note: '' }; const cut = cutOf.get(it); if (cut) cutOf.set(c, cut); return c })
+          }
         }
         if (head) push(`📍${head}`)
         pushList(list, { indent: true, hideNote: !hasRoom, noteHead: hasRoom })
@@ -192,7 +210,7 @@ export function formatOrderText(r: PrintableOrder): string {
 }
 
 // เวอร์ชัน HTML สำหรับปริ้น: บรรทัดของราง = สีแดง
-export function formatOrderHtml(r: PrintableOrder, opts: { noMoney?: boolean } = {}): string {
+export function formatOrderHtml(r: PrintableOrder, opts: PrintOpts = {}): string {
   return formatOrderLines(r, opts).map(l => (l.rail ? `<span class="rail">${escPrintHtml(l.t)}</span>` : escPrintHtml(l.t))).join('\n')
 }
 

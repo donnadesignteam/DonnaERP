@@ -1264,7 +1264,7 @@ export default function InstallationsPage() {
       if (ins.source_order_id) {
         const { data } = await supabase.from('order_entries').select('*').eq('id', ins.source_order_id).maybeSingle()
         if (data) {
-          body = formatOrderLines(data as PrintableOrder)
+          body = formatOrderLines(data as PrintableOrder, { cut: true })
           qr = (await qrDataUrl(`${window.location.origin}/scan?id=${data.id}&o=${encodeURIComponent(data.order_number || '')}`)) || undefined
         }
       }

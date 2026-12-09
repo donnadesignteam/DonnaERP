@@ -17,6 +17,10 @@ const ROLLER_SINGLE = [[0.50,10],[0.55,12],[0.65,14],[0.75,16],[0.95,18],[1.05,2
 const ROLLER_CENTER = [[0.50,6],[0.63,8],[0.91,10],[1.19,12],[1.47,14],[1.75,16],[2.03,18],[2.24,20],[2.52,22],[2.80,24],[3.08,26],[3.33,28],[3.59,30],[3.87,32],[4.15,34],[4.43,36],[4.71,38],[4.99,40],[5.27,42],[5.55,44],[5.83,46],[6.10,48],[6.38,50],[6.65,52]]
 const buttons = (t: number[][], w: number) => { let r = t[0][1]; for (const [x, n] of t) if (x <= w + 1e-9) r = n; return r }
 
+// สายรวบ (เหมือนเว็บ donna-fabric): ไซส์ดูจากผ้าต่อผืนตามสูตรความกว้าง · ลอนเทป/จีบดูจากความกว้างที่กรอก · 1 เส้นต่อผืน
+const TIE: [string, number][] = [['S', 0], ['M', 141], ['L', 171], ['XL', 251], ['2XL', 461]]
+const tieSize = (cm: number) => TIE.filter(r => r[1] <= cm + 1e-9).pop()![0]
+
 const DEFAULT_FW = 3.2
 const THAI_FLOAT = /[ัิ-ฺ็-๎]/g
 export const normKey = (v: unknown) => String(v ?? '').replace(THAI_FLOAT, '').toUpperCase().replace(/[^A-Z0-9ก-๙]/g, '')
@@ -101,6 +105,7 @@ function realLine(it: It, base: CutLine, sibFw?: number): CutLine {
     const n = buttons(center ? ROLLER_CENTER : ROLLER_SINGLE, Math.max(0.5, wc / 100))
     per = n * 15 + 15; panels = q * (center ? 2 : 1); how = `${n} กระดุม${center ? ' แยกกลาง' : ''}`
   }
+  const tie = style === 'roman' ? null : { size: tieSize(style === 'plain' ? per : wc), n: panels }
   const tall = style !== 'roman' && hc > fwc
   if (tall && style === 'wave') { const pcs = Math.ceil(per / fwc); per = pcs * (hc + 30); how += ` สูงเกิน→${pcs}ชิ้น` }
   else if (tall) { per = hc + 30; how = 'สูงเกินหน้าผ้า สูง+30' }
@@ -115,6 +120,7 @@ function realLine(it: It, base: CutLine, sibFw?: number): CutLine {
     ...base,
     rule: `${base.rule.split(' ')[0]} หน้าผ้า ${fwc}${guess ? '?' : ''}${sib ? ' (ตามรายการอื่นในใบ)' : ''} · ${how}`,
     meters: round2(cm / 100),
+    tie,
     ...(guess ? { warn: `ไม่รู้หน้าผ้าสีนี้ — คิดเป็น ${fwc} ไปก่อน` } : {}),
   }
 }
