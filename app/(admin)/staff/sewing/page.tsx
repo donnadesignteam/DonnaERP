@@ -63,9 +63,12 @@ async function loadSewing(): Promise<{ rows: SewRow[]; error: string }> {
   // ยอดเย็บ = สูตรตัวคูณของร้าน (lib/fabricUsage.ts) คิดจากรายการในออเดอร์/ใบเคลมตรงๆ — ไม่อิงยอดตัด (user 7-8 ธ.ค. 69)
   const ordNos = nos.filter(n => !n.startsWith('claim:') && !n.startsWith('id:'))
   const claimIds = nos.filter(n => n.startsWith('claim:')).map(n => n.slice(6))
-  const [ord, cl] = await Promise.all([
+  // ใบที่ไม่มีเลขคำสั่งซื้อ (ใบ DR ลงเอง) สแกนเป็น id:<uuid> — เดิมไม่ได้ดึงมา ยอดเลยหาย (พบ 9 ธ.ค. 69)
+  const entryIds = nos.filter(n => n.startsWith('id:')).map(n => n.slice(3))
+  const [ord, cl, ent] = await Promise.all([
     fetchByIds<{ order_number: string; items: unknown }>(ordNos, c => supabase.from('order_entries').select('order_number, items').in('order_number', c)),
     fetchByIds<{ id: string; items: unknown }>(claimIds, c => supabase.from('claims').select('id, items').in('id', c)),
+    fetchByIds<{ id: string; items: unknown }>(entryIds, c => supabase.from('order_entries').select('id, items').in('id', c)),
   ])
   const itemTotal = new Map<string, { m: number; types: string }>()
   const put = (no: string, items: unknown, isClaim: boolean) => {
@@ -75,6 +78,7 @@ async function loadSewing(): Promise<{ rows: SewRow[]; error: string }> {
   }
   for (const o of ord.data) put(o.order_number, o.items, false)
   for (const c of cl.data) put(`claim:${c.id}`, c.items, true)
+  for (const e of ent.data) put(`id:${e.id}`, e.items, false)
 
   // หารตามจำนวนช่างที่สแกนเย็บใบนั้น (นับคนไม่ซ้ำ)
   const people = new Map<string, Set<string>>()
@@ -88,7 +92,7 @@ async function loadSewing(): Promise<{ rows: SewRow[]; error: string }> {
     return { ...s, total: t?.m ?? 0, people: n, meters: t ? round2(t.m / n) : null, types: t?.types ?? '',
       src: t ? 'items' : 'none' }
   })
-  return { rows, error: ord.error?.message || cl.error?.message || '' }
+  return { rows, error: ord.error?.message || cl.error?.message || ent.error?.message || '' }
 }
 
 export default function SewingPage() {
@@ -196,7 +200,7 @@ export default function SewingPage() {
             {view.inRange.slice(0, 200).map(r => (
               <tr key={r.id}>
                 <td style={{ ...td, whiteSpace: 'nowrap', color: 'var(--ink-3)' }}>{fmtDate(r.scanned_at)}</td>
-                <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.order_number.startsWith('claim:') ? 'งานเคลม' : r.order_number}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.order_number.startsWith('claim:') ? 'งานเคลม' : r.order_number.startsWith('id:') ? 'ใบไม่มีเลขออเดอร์' : r.order_number}</td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.tech_name || '—'}{r.is_helper && <span style={{ color: 'var(--ink-4)', fontSize: 11 }}> (ช่วย)</span>}</td>
                 <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: r.meters == null ? 'var(--ink-4)' : '#0f766e', whiteSpace: 'nowrap' }}>
                   {r.meters == null ? '—' : fmtMeters(r.meters)}

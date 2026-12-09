@@ -65,13 +65,16 @@ async function withRealMeters(rows: CutScan[]): Promise<CutScan[]> {
   const nos = [...new Set(rows.map(r => r.order_number).filter(Boolean))]
   const ordNos = nos.filter(n => !n.startsWith('claim:') && !n.startsWith('id:'))
   const claimIds = nos.filter(n => n.startsWith('claim:')).map(n => n.slice(6))
-  const [ord, cl] = await Promise.all([
+  const entryIds = nos.filter(n => n.startsWith('id:')).map(n => n.slice(3))   // ใบไม่มีเลขคำสั่งซื้อ (ใบ DR)
+  const [ord, cl, ent] = await Promise.all([
     fetchByIds<{ order_number: string; items: unknown; notes: string | null }>(ordNos, c => supabase.from('order_entries').select('order_number, items, notes').in('order_number', c)),
     fetchByIds<{ id: string; items: unknown }>(claimIds, c => supabase.from('claims').select('id, items').in('id', c)),
+    fetchByIds<{ id: string; items: unknown; notes: string | null }>(entryIds, c => supabase.from('order_entries').select('id, items, notes').in('id', c)),
   ])
   const items = new Map<string, { items: unknown; claim: boolean; notes?: string | null }>()
   for (const o of ord.data) if (!items.has(o.order_number)) items.set(o.order_number, { items: o.items, claim: false, notes: o.notes })
   for (const c of cl.data) items.set(`claim:${c.id}`, { items: c.items, claim: true })
+  for (const e of ent.data) items.set(`id:${e.id}`, { items: e.items, claim: false, notes: e.notes })
   const people = new Map<string, Set<string>>()
   for (const r of rows) {
     const set = people.get(r.order_number) ?? new Set<string>()
@@ -224,7 +227,7 @@ export default function CuttingPage() {
             {view.inRange.slice(0, 200).map(r => (
               <tr key={r.id}>
                 <td style={{ ...td, whiteSpace: 'nowrap', color: 'var(--ink-3)' }}>{fmtDate(r.scanned_at)}</td>
-                <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.order_number.startsWith('claim:') ? 'งานเคลม' : r.order_number}</td>
+                <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.order_number.startsWith('claim:') ? 'งานเคลม' : r.order_number.startsWith('id:') ? 'ใบไม่มีเลขออเดอร์' : r.order_number}</td>
                 <td style={{ ...td, whiteSpace: 'nowrap' }}>{r.tech_name || '—'}{r.is_helper && <span style={{ color: 'var(--ink-4)', fontSize: 11 }}> (ช่วย)</span>}</td>
                 <td style={{ ...td, textAlign: 'right', fontWeight: 700, color: r.meters == null ? 'var(--ink-4)' : '#0f766e', whiteSpace: 'nowrap' }}>
                   {r.meters == null ? '—' : fmtMeters(r.meters)}
