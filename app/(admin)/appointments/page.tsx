@@ -41,13 +41,14 @@ const thDate = (s: string | null, withTime = true) => {
 const by = () => readStaffSession()?.nickname ?? null
 const AP_SERIAL = (s: string | null) => (s ? formatSerial('appointment', Number(s.replace(/\D/g, '')) || 0) : '')
 
+// ลำดับคอลัมน์ตามการใช้งาน: นัดเมื่อไหร่ → งานอะไร/ถึงไหน → ใคร → ช่าง/ที่ไหน → ติดต่อ → เงิน → อื่นๆ
 const COLS = [
-  { id: 'date', label: 'วันที่นัดหมาย' }, { id: 'work', label: 'งาน' }, { id: 'serial', label: 'Serial' },
-  { id: 'customer', label: 'ลูกค้า' }, { id: 'platform', label: 'แพลตฟอร์ม' }, { id: 'fee', label: 'ค่าวัดหน้างาน' },
-  { id: 'pay', label: 'ชำระ' }, { id: 'receipt', label: 'เลขใบเสร็จ' }, { id: 'status', label: 'สถานะ' },
-  { id: 'created', label: 'วันที่สร้าง' }, { id: 'province', label: 'จังหวัด' }, { id: 'zone', label: 'โซน' },
-  { id: 'tech', label: 'ช่าง' }, { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' },
-  { id: 'maps', label: 'Maps' }, { id: 'notes', label: 'หมายเหตุ' }, { id: 'updated', label: 'แก้ไขล่าสุด' },
+  { id: 'date', label: 'วันที่นัดหมาย' }, { id: 'work', label: 'งาน' }, { id: 'status', label: 'สถานะ' },
+  { id: 'serial', label: 'Serial' }, { id: 'customer', label: 'ลูกค้า' },
+  { id: 'tech', label: 'ช่าง' }, { id: 'zone', label: 'โซน' }, { id: 'province', label: 'จังหวัด' },
+  { id: 'phone', label: 'เบอร์โทร' }, { id: 'address', label: 'ที่อยู่' }, { id: 'maps', label: 'Maps' },
+  { id: 'platform', label: 'แพลตฟอร์ม' }, { id: 'fee', label: 'ค่าวัดหน้างาน' }, { id: 'pay', label: 'ชำระ' }, { id: 'receipt', label: 'เลขใบเสร็จ' },
+  { id: 'notes', label: 'หมายเหตุ' }, { id: 'created', label: 'วันที่สร้าง' }, { id: 'updated', label: 'แก้ไขล่าสุด' },
 ]
 
 const emptyAp = (): Partial<Appointment> => ({ work_type: 'รอนัดหมาย', status: 'รอดำเนินการ', payment_status: 'ยังไม่ชำระ', platform: '', customer_name: '' })
