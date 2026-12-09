@@ -34,8 +34,9 @@ const apTime = (s: string | null) => { if (!s) return '9:00'; const d = new Date
 const toIso = (ymd: string, time: string) => new Date(`${ymd}T${time.padStart(5, '0')}:00`).toISOString()
 const thDate = (s: string | null, withTime = true) => {
   if (!s) return ''
+  // รูปแบบเดียวกับหมวดออเดอร์: 04/12/2569 09:00
   const d = new Date(s)
-  return `${d.getDate()} ${TH_MONTHS[d.getMonth()].slice(0, 3)}. ${String(d.getFullYear() + 543).slice(2)}${withTime ? ` · ${d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}` : ''}`
+  return `${d.toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: 'numeric' })}${withTime ? ` ${d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}` : ''}`
 }
 const by = () => readStaffSession()?.nickname ?? null
 const AP_SERIAL = (s: string | null) => (s ? formatSerial('appointment', Number(s.replace(/\D/g, '')) || 0) : '')
@@ -431,7 +432,7 @@ export default function AppointmentsPage() {
                     </div>
                   ) : (
                     <span onClick={() => setEditDate({ id: a.id, date: apYmd(a.appointment_datetime), time: apTime(a.appointment_datetime) })}
-                      style={{ cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: a.appointment_datetime ? 600 : 400, color: a.appointment_datetime ? 'var(--ink)' : '#C79A4B' }}>
+                      style={{ cursor: 'pointer', whiteSpace: 'nowrap', fontWeight: a.appointment_datetime ? 400 : 600, color: a.appointment_datetime ? '#9A7BA0' : '#C79A4B' }}>
                       {a.appointment_datetime ? thDate(a.appointment_datetime) : 'รอนัดหมาย'}
                     </span>
                   ),
@@ -460,7 +461,13 @@ export default function AppointmentsPage() {
                     ? <a href={a.location_link} target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>เปิด</a>
                     : <EditCell value={a.location_link} width={120} placeholder="วางลิงก์" onSave={v => patchAp(a, { location_link: v || null })} />,
                   notes: <EditCell value={a.notes} width={180} onSave={v => patchAp(a, { notes: v || null })} />,
-                  updated: <span style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }} title={a.actor_name ?? ''}>{thDate(a.updated_at)}{a.actor_name ? ` · ${a.actor_name}` : ''}</span>,
+                  // แก้ไขล่าสุด = 2 บรรทัดแบบหมวดออเดอร์ (วันที่ / เวลา)
+                  updated: a.updated_at ? (
+                    <div style={{ whiteSpace: 'nowrap', color: 'var(--ink-4)', fontSize: 11 }} title={a.actor_name ? `แก้โดย ${a.actor_name}` : ''}>
+                      <div>{new Date(a.updated_at).toLocaleDateString('th-TH', { day: '2-digit', month: '2-digit', year: '2-digit' })}</div>
+                      <div>{new Date(a.updated_at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })}</div>
+                    </div>
+                  ) : <span style={{ color: 'var(--ink-4)' }}>—</span>,
                 }
                 return (
                   <tr key={a.id}>
