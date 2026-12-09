@@ -1,4 +1,4 @@
-const F = ['server', 'key', 'every', 'user', 'pass', 'ttUser', 'ttPass', 'lzUser', 'lzPass', 'lineUrl']
+const F = ['server', 'key', 'every', 'user', 'pass', 'ttUser', 'ttPass', 'lzUser', 'lzPass', 'flowUser', 'flowPass', 'lineUrl']
 const $ = (id) => document.getElementById(id)
 // ช่องตั้งค่าโหลดครั้งเดียวตอนเปิด — ถ้าโหลดซ้ำทุกครั้งที่บอทเขียนสถานะ ค่าที่ติ๊กแต่ยังไม่กดบันทึกจะเด้งกลับ (บั๊ก 8 ธ.ค. 69)
 async function loadForm() {
@@ -8,7 +8,7 @@ async function loadForm() {
   $('every').value = s.every || 15
   $('user').value = s.user || ''
   $('pass').value = s.pass || ''
-  for (const k of ['ttUser', 'ttPass', 'lzUser', 'lzPass']) $(k).value = s[k] || ''
+  for (const k of ['ttUser', 'ttPass', 'lzUser', 'lzPass', 'flowUser', 'flowPass']) $(k).value = s[k] || ''
   $('dry').checked = s.dry !== false
   $('tiktok').checked = !!s.tiktok
   $('ttDry').checked = s.ttDry !== false
@@ -36,6 +36,7 @@ $('save').onclick = async () => {
     server: $('server').value.trim(), key: $('key').value.trim(), every: Number($('every').value) || 15,
     user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, tiktok: $('tiktok').checked, ttDry: $('ttDry').checked, lazada: $('lazada').checked, lzDry: $('lzDry').checked, lastLoginTry: 0,
     ttUser: $('ttUser').value.trim(), ttPass: $('ttPass').value, lzUser: $('lzUser').value.trim(), lzPass: $('lzPass').value, ttLoginTry: 0, lzLoginTry: 0,
+    flowUser: $('flowUser').value.trim(), flowPass: $('flowPass').value, flowLoginTry: 0,
     flow: $('flow').checked, line: $('line').checked, lineUrl: $('lineUrl').value.trim(),
   })
   await chrome.runtime.sendMessage({ type: 'reschedule' })

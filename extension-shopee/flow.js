@@ -12,7 +12,60 @@ async function flowTab() {
   await chrome.storage.local.set({ flowTabId: t.id })
   await waitLoaded(t.id)
   await sleep(8000)   // ให้หน้าเว็บยิง API เองก่อน flow-hook จะได้จำ header
+  await flowEnsureLogin(t.id)
   return t
+}
+
+// ── กันหลุดล็อกอิน ──
+// ทุก 20 นาทีรีโหลดแท็บ FlowAccount ที่ปักหมุด (ระบบเห็นว่ายังใช้งาน → ต่ออายุ session)
+// ถ้าเจอหน้าล็อกอิน → กรอกอีเมล/รหัสจากหน้าตั้งค่าแล้วกดเข้าสู่ระบบ (ลองครั้งเดียวต่อ 30 นาที) · ไม่ผ่าน = เด้งเตือนให้คนล็อกอินเอง
+const isFlowLogin = (u) => !/advance\.flowaccount\.com\/[^/]+\/business/.test(u || '') || /login|signin|auth/i.test(u || '')
+function flowFillLogin(user, pass) {   // รันในหน้าล็อกอิน
+  const vis = (e) => !!(e && e.offsetParent)
+  const pw = [...document.querySelectorAll('input[type=password]')].find(vis)
+  const id = [...document.querySelectorAll('input[type=email], input[name*=mail i], input[autocomplete=username], input[type=text]')].find(vis)
+  if (!pw || !id) return 'no-form'
+  const set = (el, v) => { const s = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; el.focus(); s.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })) }
+  set(id, user); set(pw, pass)
+  setTimeout(() => {
+    const bs = [...document.querySelectorAll('button, input[type=submit]')].filter(b => vis(b) && !b.disabled && !/google|facebook|line|apple|otp|สมัคร|sign ?up/i.test(b.textContent || b.value || ''))
+    const b = bs.find(b => b.type === 'submit') || bs.find(b => /เข้าสู่ระบบ|log ?in|sign ?in/i.test(b.textContent || b.value || ''))
+    if (b) b.click(); else pw.form && pw.form.requestSubmit && pw.form.requestSubmit()
+  }, 800)
+  return 'clicked'
+}
+async function flowEnsureLogin(tabId) {
+  const t = await chrome.tabs.get(tabId).catch(() => null)
+  if (!t || !isFlowLogin(t.url)) { chrome.notifications.clear('flow-login'); return true }
+  const s = await chrome.storage.local.get(['flowUser', 'flowPass', 'flowLoginTry'])
+  if (s.flowUser && s.flowPass && Date.now() - (s.flowLoginTry || 0) > 30 * 60_000) {
+    await chrome.storage.local.set({ flowLoginTry: Date.now() })
+    await chrome.scripting.executeScript({ target: { tabId }, func: flowFillLogin, args: [s.flowUser, s.flowPass] }).catch(() => null)
+    for (let i = 0; i < 15; i++) {   // รอเข้าระบบสูงสุด ~45 วิ
+      await sleep(3000)
+      const u = (await chrome.tabs.get(tabId).catch(() => ({}))).url
+      if (u && !isFlowLogin(u)) {
+        chrome.notifications.clear('flow-login')
+        if (!/\/business\/quotations/.test(u)) { await chrome.tabs.update(tabId, { url: FLOW_HOME }); await waitLoaded(tabId) }
+        await sleep(8000)
+        return true
+      }
+    }
+  }
+  notify('flow-login', 'FlowAccount หลุดล็อกอิน', s.flowUser && s.flowPass
+    ? 'บอทลองล็อกอินเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน) — เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย'
+    : 'เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย (หรือใส่อีเมล/รหัสในหน้าตั้งค่า บอทจะล็อกอินเอง)')
+  return false
+}
+async function flowKeepAlive() {
+  const c = await cfg()
+  if (!c.flow || flowBusy) return
+  flowBusy = true
+  try {
+    const tab = await flowTab()
+    await chrome.tabs.reload(tab.id); await waitLoaded(tab.id); await sleep(8000)
+    await flowEnsureLogin(tab.id)
+  } catch (_) {} finally { flowBusy = false }
 }
 
 // รันในหน้า FlowAccount (MAIN world) — ใช้ header ที่หน้าเว็บใช้อยู่
@@ -74,11 +127,15 @@ async function runFlow() {
         if (!(out && out.retry)) break
         await chrome.tabs.reload(tab.id); await waitLoaded(tab.id); await sleep(8000)
       }
-      if (out && /หลุดล็อกอิน/.test(out.error || '')) notify('flow-login', 'FlowAccount หลุดล็อกอิน', 'เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย (บอทดึงใบเสนอราคา/เช็กใบเสร็จไม่ได้)')
+      if (out && /หลุดล็อกอิน|header/.test(out.error || '') && await flowEnsureLogin(tab.id)) {   // ล็อกอินใหม่ได้ → ลองคำขอนี้อีกรอบ
+        const [again] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: flowFetchInPage, args: [r.kind, String(r.doc_no).trim().toUpperCase()] }).catch(() => [null])
+        if (again && again.result) out = again.result
+      }
       await fetch(srv + '/api/flow-sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
         body: JSON.stringify({ id: r.id, ...(out || { ok: false, error: 'ไม่มีผลจากหน้า FlowAccount' }) }) }).catch(() => {})
     }
   } catch (_) { /* รอบหน้าลองใหม่ */ } finally { flowBusy = false }
 }
 chrome.alarms.create('flow', { periodInMinutes: 1, delayInMinutes: 1 })
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'flow') runFlow() })
+chrome.alarms.create('flow-keep', { periodInMinutes: 20, delayInMinutes: 2 })
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'flow') runFlow(); else if (a.name === 'flow-keep') flowKeepAlive() })

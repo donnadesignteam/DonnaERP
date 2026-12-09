@@ -20,9 +20,8 @@
     "https://chat.line.biz/*",
     "https://donna-erp.vercel.app/*",
     "http://localhost:3000/*",
-    "https://advance.flowaccount.com/*",
-    "https://api-core-canary.flowaccount.com/*",
-    "http://localhost:3005/*"
+    "http://localhost:3005/*",
+    "https://*.flowaccount.com/*"
   ],
   "action": {
     "default_title": "Donna Shopee Sync",
