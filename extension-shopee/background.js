@@ -98,6 +98,18 @@ function waitLoaded(tabId, timeout = 45000) {
   })
 }
 
+// หลุดล็อกอิน → content.js กรอกรหัส+กดเข้าสู่ระบบเอง · รอให้แท็บออกจากหน้าล็อกอิน (ไม่งั้นบอทเปิดหน้าอื่นทับระหว่างกำลังล็อกอิน)
+// คืน true = เข้าได้แล้ว · false = ยังค้างหน้าล็อกอิน (ไม่มีรหัสในหน้าตั้งค่า / ติด OTP / สไลด์ยืนยัน / ลองไปแล้วไม่ถึง 30 นาที)
+async function waitLeaveLogin(tabId, ms = 60000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    await sleep(3000)
+    const t = await chrome.tabs.get(tabId).catch(() => null)
+    if (t && t.status === 'complete' && !/signin|login|accounts\./i.test(t.url || '')) return true
+  }
+  return false
+}
+
 // ส่งแถวที่อ่านได้เข้า donnaweb → คืนข้อความสรุป
 async function postRows(c, platform, rows, dry) {
   const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
@@ -164,7 +176,9 @@ async function runSync() {
     const tab = await getTab()
 
     // ── Shopee ──
-    const rows = await collect(tab, TABS.map(ORDER_URL), u => (/type=toship/.test(u) ? 20000 : 10000))   // toship ต้องรอกดตัวกรอง "ทั้งหมด"
+    const shUrls = TABS.map(ORDER_URL), shWait = u => (/type=toship/.test(u) ? 20000 : 10000)   // toship ต้องรอกดตัวกรอง "ทั้งหมด"
+    let rows = await collect(tab, shUrls, shWait)
+    if (rows === null && await waitLeaveLogin(tab.id)) rows = await collect(tab, shUrls, shWait)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
     if (rows === null) {
       bad = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
@@ -187,10 +201,15 @@ async function runSync() {
       { on: c.lazada, platform: 'Lazada', label: 'Lazada', urls: LZ_TABS.map(LZ_URL), dry: c.lzDry, site: 'sellercenter.lazada.co.th' },
     ]
     for (const x of extra.filter(x => x.on)) {
-      const got = await collect(tab, x.urls, () => 12000)
+      let got = await collect(tab, x.urls, () => 12000)
+      if (got === null && await waitLeaveLogin(tab.id)) got = await collect(tab, x.urls, () => 12000)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
       const nid = `${x.platform}-login`
       if (got === null) {
-        bad = true; msgs.push(`${x.label} หลุดล็อกอิน — ต้องให้คนล็อกอินเอง`)
+        const pre = x.platform === 'Tiktok' ? 'tt' : 'lz'
+        const cred = await chrome.storage.local.get([pre + 'User', pre + 'Pass'])
+        bad = true; msgs.push(cred[pre + 'User'] && cred[pre + 'Pass']
+          ? `${x.label} หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (ติด OTP / สไลด์ยืนยัน / รหัสผิด) ต้องให้คนล็อกอินเอง`
+          : `${x.label} หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัส ${x.label} ในหน้าตั้งค่า บอทเลยล็อกอินเองไม่ได้`)
         notify(nid, `${x.label} หลุดล็อกอิน`, `เปิดแท็บที่ปักหมุดไว้ ไปที่ ${x.site} แล้วล็อกอินให้หน่อย`)
         continue
       }

@@ -218,12 +218,14 @@ async function tryLogin() {
   if (!user || !pass || Date.now() - lastTry < 30 * 60_000) return
   for (let i = 0; i < 20; i++) {
     const pw = document.querySelector('input[type=password]')
-    const id = document.querySelector('input[name=loginKey], input[autocomplete=username], input[type=text], input[type=email], input[type=tel]')
+    const id = document.querySelector('input[name=loginKey], input#account, input[autocomplete=username], input[type=text], input[type=email], input[type=tel]')
     if (pw && id) {
       await chrome.storage.local.set({ [tk]: Date.now() })
       setVal(id, user); setVal(pw, pass)
       await new Promise(r => setTimeout(r, 800))
-      const btn = [...document.querySelectorAll('button')].find(b => /เข้าสู่ระบบ|log ?in/i.test(b.textContent || '') && !b.disabled)
+      // Lazada มีปุ่ม "เข้าสู่ระบบด้วย OTP" ด้วย → เลือกปุ่ม submit / ข้อความตรงตัวก่อน
+      const bs = [...document.querySelectorAll('button')].filter(b => !b.disabled && !/OTP/i.test(b.textContent || ''))
+      const btn = bs.find(b => b.type === 'submit' && /เข้าสู่ระบบ|log ?in/i.test(b.textContent || '')) || bs.find(b => /^\s*(เข้าสู่ระบบ|log ?in)\s*$/i.test(b.textContent || '')) || bs.find(b => /เข้าสู่ระบบ|log ?in/i.test(b.textContent || ''))
       if (btn) btn.click()
       chrome.runtime.sendMessage({ type: 'login-tried' }).catch(() => {})
       return
