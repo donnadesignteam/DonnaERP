@@ -8,7 +8,7 @@ import { readStaffSession, type StaffSession } from '@/lib/staffSession'
 import { reuseQuery } from '@/lib/reuse'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { uploadPackingFile, deletePackingFile, compressImage, addPackingPhotoUrl, removePackingPhotoUrl } from '@/lib/packingPhotos'
-import { round2 } from '@/lib/fabricUsage'
+import { round2, cutMeters } from '@/lib/fabricUsage'
 import { realCutMeters } from '@/lib/cutFabric'
 
 import { syncStockCut } from '@/lib/stockCut'
@@ -392,7 +392,7 @@ function ScanContent() {
 
   // ค้นออเดอร์: id ก่อน (แม่นสุด) → order_number แบบไม่สนตัวพิมพ์ → contains (เผื่อช่องว่าง/QR เก่า)
   async function findOrder(id: string, ord: string) {
-    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items, platform, is_installation, price, payment_status, paid_amount, deposit'
+    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items, notes, platform, is_installation, price, payment_status, paid_amount, deposit'
     if (id) {
       const { data } = await supabase.from('order_entries').select(cols).eq('id', id).limit(1)
       if (data && data[0]) return data[0]
@@ -622,11 +622,24 @@ function ScanContent() {
     })
     // ‼️ 16ต.ค.69 QR มี id + ไม่ใช่แผนกจัดส่ง (ไม่มีกล่องยืนยันก่อนบันทึก) → ค้นออเดอร์กับเดินสถานะพร้อมกัน ประหยัด 1 รอบ
     //    id ไม่ตรงออเดอร์ (QR เก่าของใบเคลม/ค้นเจอด้วยเลขคำสั่งซื้อแทน) → RPC ตอบ not_found ไม่บันทึกอะไร แล้วเรียกใหม่ด้วย id ที่ถูกตามเดิม
-    const early = id && t.stageKey !== 'shipped' ? Promise.resolve(advance(id)) : null   // Promise.resolve = ยิงทันที (builder ของ supabase ไม่ยิงจนกว่าจะ then)
+    // ‼️ 9ธ.ค.69 แผนกตัด/เย็บ สแกนใบที่ไม่มีผ้า (ใบราง/อุปกรณ์) ไม่ได้ — เคสจริง ช่าง 4 คนสแกนเย็บใบราง 26120303TRC8EE แทนใบผ้า …ED ยอดหาย 85 ม.
+    //    ต้องเช็กรายการก่อนเดินสถานะ → แผนกนี้ไม่ยิง RPC ล่วงหน้า
+    const needFabric = t.stageKey === 'cut' || t.stageKey === 'sew'
+    const early = id && t.stageKey !== 'shipped' && !needFabric ? Promise.resolve(advance(id)) : null   // Promise.resolve = ยิงทันที (builder ของ supabase ไม่ยิงจนกว่าจะ then)
     const o = await findOrder(id, ord)
     if (!o) { setOrder({ order_number: ord || `id:${id}` }); setPhase('noorder'); return null }
     if ('__claimId' in o) return runClaimScan(t, o.__claimId)   // QR เก่าของใบเคลม → เดินสถานะงานเคลมแทน
     if (t.stageKey === 'shipped' && !(await askShip({ title: o.order_number || o.customer_name || 'ไม่มีเลขคำสั่งซื้อ', sub: o.order_number ? o.customer_name : '', unpaid: isOwnSale(o) ? payOf(o).remain : null }))) return cancelShipped()
+    // ไม่บล็อก: ใบที่ยังไม่มีรายการ (แอดมินยังไม่ลง) · ตัวอย่างผ้า (แผนกตัดตัดจริง)
+    const its: any[] = Array.isArray(o.items) ? o.items : []
+    const noFabric = its.length > 0 && !cutMeters(its).lines.some(l => !l.skip) && !its.some(i => /ตัวอย่างผ้า/.test(String(i?.type ?? '')))
+    if (needFabric && noFabric) {
+      // เลขออเดอร์ที่แอดมินโยงไว้ในหมายเหตุ เช่น "ใช้กับผ้าม่าน ออเดอร์26120303TRC8ED"
+      const link = (String(o.notes ?? '').match(/[0-9A-Z]{12,}/g) ?? []).filter((n: string) => n !== o.order_number)
+      setOrder(o); setPhase('error')
+      setMsg(`ใบนี้ไม่มีผ้าม่าน (มีแต่ราง/อุปกรณ์) — ไม่ได้บันทึก${link.length ? ` · ใบผ้าน่าจะเป็น ${link.join(', ')} ให้สแกนใบนั้นแทน` : ' · สแกนผิดใบหรือเปล่า? ให้สแกนใบที่มีผ้าม่าน'}`)
+      return null
+    }
     setOrder(o)
     setPhotos(Array.isArray(o.packing_photos) ? o.packing_photos : [])
 
