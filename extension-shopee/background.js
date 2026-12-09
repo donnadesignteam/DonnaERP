@@ -25,8 +25,21 @@ async function queueLine(notes) {
 }
 async function runLine(c, tab, msgs) {
   const { lineQueue = [] } = await chrome.storage.local.get('lineQueue')
-  if (!c.line || !lineQueue.length) return false
+  if (!c.line) return false
   if (!/^https:\/\/chat\.line\.biz\/.+\/chat\/./.test(c.lineUrl || '')) { msgs.push('LINE: ยังไม่ได้ใส่ลิงก์ห้องแชทกลุ่มในหน้าตั้งค่า'); return false }
+  // ไม่มีใบยกเลิก → แวะเปิดหน้าแชททุกรอบ กันหลุดล็อกอิน + เช็กว่ายังล็อกอินอยู่
+  if (!lineQueue.length) {
+    await chrome.tabs.update(tab.id, { url: c.lineUrl })
+    await waitLoaded(tab.id)
+    await sleep(5000)
+    const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
+    if (p && p.ok) chrome.notifications.clear('line-login')
+    else {
+      msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
+      notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
+    }
+    return true
+  }
   let sent = 0, skip = 0
   const left = []
   for (const n of lineQueue) {

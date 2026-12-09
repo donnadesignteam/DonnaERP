@@ -66,6 +66,10 @@ async function lineReply({ no, text, dry }) {
 }
 
 chrome.runtime.onMessage.addListener((m, _s, reply) => {
+  if (m.type === 'line-ping') {   // แวะหน้าแชทกันหลุดล็อกอิน: ยังล็อกอินอยู่ไหม (มีช่องพิมพ์ในห้อง)
+    waitFor(() => { const t = document.querySelector('textarea-ex'); return t && t.shadowRoot && t.shadowRoot.querySelector('textarea') }, 15000).then(b => reply({ ok: !!b }))
+    return true
+  }
   if (m.type !== 'line-reply') return
   lineReply(m).then(reply, e => reply({ ok: false, err: String(e && e.message || e) }))
   return true
