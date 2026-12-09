@@ -194,6 +194,7 @@ function lzRows(data) {
 
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data || e.data.__donnaShopee !== 1) return
+  if (!chrome.runtime?.id) return   // รีโหลด/อัปเดต extension แล้ว แท็บเก่ายังค้าง → เงียบไว้ (ไม่งั้นขึ้น "Extension context invalidated")
   const rows = IS_TT ? ttRows(e.data.data) : IS_LZ ? lzRows(e.data.data) : toRows(e.data.data)
   const raw = JSON.stringify(e.data.data).slice(0, 30000)
   chrome.runtime.sendMessage({ type: 'orders', platform: IS_TT ? 'Tiktok' : IS_LZ ? 'Lazada' : 'Shopee', url: e.data.url, tab: new URLSearchParams(location.search).get(IS_TT ? 'tab' : IS_LZ ? 'status' : 'type') || '', rows, raw }).catch(() => {})
