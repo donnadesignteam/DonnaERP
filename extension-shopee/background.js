@@ -173,6 +173,8 @@ async function runSync() {
   try {
     const c = await cfg()
     if (!c.key) { badge('!', '#d97706'); await setStatus({ ok: false, msg: 'ยังไม่ได้ใส่กุญแจ (SHOPEE_SYNC_KEY) ในหน้าตั้งค่า' }); return }
+    // เครื่อง/ชุดที่เปิดแค่บอท FlowAccount → ไม่ต้องเปิดแท็บ Seller Center เลย
+    if (c.shopee === false && !c.tiktok && !c.lazada && !c.line) { await setStatus({ ok: true, msg: 'ปิดดึงออเดอร์ทุกเจ้า (ใช้แค่บอท FlowAccount)' }); return }
     const tab = await getTab()
 
     // ── Shopee ──
