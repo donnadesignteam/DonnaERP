@@ -599,7 +599,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [openColMenu, setOpenColMenu] = useState(false)
   const colTabKey = (quickFilter === 'claim' || quickFilter === 'shipped' || quickFilter === 'cancelled') ? 'all' : quickFilter
   const tabHidden = hiddenCols[colTabKey] ?? []
-  const showCol = (id: string) => !tabHidden.includes(id)
+  // แท็บงานติดตั้ง: โชว์เฉพาะคอลัมน์ในชุด IN (lib/installMeta INSTALL_COLUMNS) — คอลัมน์ปฏิทินเก่า (งาน/ติดตั้ง/โซน/ช่างติดตั้ง…) ย้ายไปอยู่ที่นัดหมาย AP แล้ว
+  const showCol = (id: string) => !tabHidden.includes(id) && (colTabKey !== 'install' || INSTALL_COLUMNS.some(c => c.id === id))
   const printCols = usePrintColumns(`${scope}-${colTabKey}`)   // เลือกคอลัมน์ที่จะเอาลงใบปริ้นแบบตาราง (จำแยกตามแท็บ)
   const toggleCol = (id: string) => setHiddenCols(prev => {
     const cur = prev[colTabKey] ?? []
@@ -3261,7 +3262,7 @@ ${body}
                 <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap' }}>
                   <button onClick={e => openOutFilter(e, 'out-days')}
                     style={{ border: 'none', background: 'transparent', fontSize: 12, fontWeight: 500, color: outDaysSort ? 'var(--blue)' : 'var(--ink-3)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 3 }}>
-                    วันผลิตที่เหลือ <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
+                    {quickFilter === 'install' ? 'วันที่เหลือ' : 'วันผลิตที่เหลือ'} <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
                   </button>
                 </th>
                 )}
@@ -3269,7 +3270,7 @@ ${body}
                 <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap' }}>
                   <button onClick={e => openOutFilter(e, 'out-deadline')}
                     style={{ border: 'none', background: 'transparent', fontSize: 12, fontWeight: 500, color: (outDeadlineFrom || outDeadlineTo) ? 'var(--blue)' : 'var(--ink-3)', cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 3 }}>
-                    {quickFilter === 'install' ? 'วันที่นัดหมาย' : 'ต้องส่งภายใน'} <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
+                    {quickFilter === 'install' ? 'วันที่ต้องเสร็จ' : 'ต้องส่งภายใน'} <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
                   </button>
                 </th>
                 )}
@@ -3326,6 +3327,9 @@ ${body}
                     ลงออเดอร์{outAssignedFilters.length > 0 && ` (${outAssignedFilters.length})`} <span style={{ fontSize: 9, opacity: 0.6 }}>▼</span>
                   </button>
                 </th>
+                )}
+                {quickFilter === 'install' && showCol('tech') && (
+                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ช่างเย็บ</th>
                 )}
                 {showCol('admin') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap' }}>
@@ -3387,9 +3391,6 @@ ${body}
                 )}
                 {quickFilter === 'install' && showCol('insttech') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ช่างติดตั้ง</th>
-                )}
-                {quickFilter === 'install' && showCol('tech') && (
-                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ช่างเย็บ</th>
                 )}
                 {showCol('address') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ที่อยู่</th>
@@ -3578,7 +3579,7 @@ ${body}
                       {isCancelled ? <span style={{ color: 'var(--ink-4)' }}>-</span>
                         : r.order_status === 'จัดส่งแล้ว' ? <span style={{ fontWeight: 700, color: '#6F8F6A' }}>จัดส่งแล้ว</span>
                         : (quickFilter === 'install' && instStatus === 'ติดตั้งแล้ว') ? <span style={{ fontWeight: 700, color: '#6F8F6A' }}>ติดตั้งแล้ว</span>
-                        : quickFilter === 'install' ? installDtCell()
+                        : quickFilter === 'install' && !r.appointment_id ? installDtCell()
                         : dateCell('deadline')}
                     </td>
                     )}
@@ -3596,7 +3597,7 @@ ${body}
                     {showCol('print') && printCell(r)}
                     {showCol('serial') && (
                     <td style={{ padding: '8px 14px', fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap' }}>
-                      {(quickFilter === 'install' ? installSerial(ins?.serial_no) : r.serial_no)
+                      {(quickFilter === 'install' ? ((r.appointment_id && r.serial_no) || installSerial(ins?.serial_no)) : r.serial_no)
                         || <span style={{ color: 'var(--ink-4)', fontWeight: 400 }}>—</span>}
                     </td>
                     )}
@@ -3684,6 +3685,12 @@ ${body}
                     <td style={{ padding: '8px 14px' }}>
                       {rowSelect(assignedOf(r.order_assigned), ORDER_ASSIGNED, v => updateField(r.id, 'order_assigned', v),
                         { dim: assignedOf(r.order_assigned) === 'รออัพเดท', bold: assignedOf(r.order_assigned) !== 'รออัพเดท' })}
+                    </td>
+                    )}
+                    {quickFilter === 'install' && showCol('tech') && (
+                    <td className={r.technician ? undefined : 'ow-empty'} style={{ padding: '8px 14px' }}>
+                      {rowSelect(r.technician || '', TECHS, v => updateField(r.id, 'technician', v),
+                        { blank: true, maxWidth: 100, dim: !r.technician })}
                     </td>
                     )}
                     {/* แอดมิน — ช่องเดียวกับงานแพลตฟอร์ม (เลือกเองได้ · ระบบทับให้เมื่อแอดมินหลักแก้เนื้อออเดอร์) */}
@@ -3776,12 +3783,6 @@ ${body}
                     )}
                     {/* ช่างเย็บ = ช่อง technician ของใบออเดอร์ (ตัวเลือกชุดเดียวกับคอลัมน์ "ช่าง" ในงานแพลตฟอร์ม)
                         คนละช่องกับ "ช่างติดตั้ง" ที่อยู่ในตาราง installations */}
-                    {quickFilter === 'install' && showCol('tech') && (
-                    <td className={r.technician ? undefined : 'ow-empty'} style={{ padding: '8px 14px' }}>
-                      {rowSelect(r.technician || '', TECHS, v => updateField(r.id, 'technician', v),
-                        { blank: true, maxWidth: 100, dim: !r.technician })}
-                    </td>
-                    )}
                     {showCol('address') && (
                     <td style={{ padding: '8px 14px', minWidth: 120, maxWidth: 180 }}>{textCell('address', '—')}</td>
                     )}
@@ -5274,8 +5275,8 @@ ${body}
               {sel('จากแพลตฟอร์ม', 'platform', isOutside ? OUTSIDE_PLATFORMS : PLATFORMS)}
               {!isOutside && inp('เลขคำสั่งซื้อ', 'order_number')}
               {inp('วันที่สร้าง', 'entry_date', 'date')}
-              {inp(isInstall ? 'กำหนดติดตั้ง' : 'กำหนดส่งงาน', 'deadline', 'date')}
-              {isInstall && sel('เวลานัด', 'install_time', TIMES)}
+              {inp(isInstall ? (modal.data.appointment_id ? 'วันที่ต้องเสร็จ' : 'กำหนดติดตั้ง') : 'กำหนดส่งงาน', 'deadline', 'date')}
+              {isInstall && !modal.data.appointment_id && sel('เวลานัด', 'install_time', TIMES)}
               {isInstall && inp('จังหวัด', 'province')}
               {inp('เบอร์โทร', 'phone')}
               {isInstall && inp('ลิงก์โลเคชั่น', 'location_link')}

@@ -81,12 +81,9 @@ async function flowFetchInPage(kind, docNo) {
   }
   const listOf = (j) => { const d = j && (j.data || j); return (d && (d.list || d.items || d.data)) || (Array.isArray(d) ? d : []) }
   const idOf = (x) => x.recordId ?? x.id ?? x.documentId
-  const search = async (path) => {
-    const tpl = path === 'quotations' && st.listUrl ? new URL(st.listUrl) : null
-    const u = tpl ? tpl.pathname.replace(/^\/api\/th\//, '') + '?' + (() => { tpl.searchParams.set('searchString', docNo); tpl.searchParams.set('currentPage', '1'); return tpl.searchParams.toString() })()
-      : `${path}?searchString=${encodeURIComponent(docNo)}&currentPage=1&pageSize=20`
-    return listOf(await get(u)).find(x => String(x.documentSerial || '').toUpperCase() === docNo)
-  }
+  // ทดสอบ 9ธ.ค.69: ?searchString= ใช้ได้ทุกชนิดเอกสาร (ค้นแบบคลุมๆ → เลือกเลขที่ตรงตัว) · id ของเอกสาร = recordId
+  const search = async (path) => listOf(await get(`${path}?searchString=${encodeURIComponent(docNo)}&currentPage=1&pageSize=20`))
+    .find(x => String(x.documentSerial || '').toUpperCase() === docNo && !/void|cancel/i.test(String(x.statusString || '')))
   try {
     if (kind === 'qt') {
       const hit = await search('quotations')
@@ -98,7 +95,7 @@ async function flowFetchInPage(kind, docNo) {
         `ยอดรวมทั้งสิ้น ${d.grandTotal ?? d.total ?? ''} บาท`, d.remarks ? `หมายเหตุ: ${d.remarks}` : ''].filter(Boolean).join('\n')
       return { ok: true, text }
     }
-    // ใบเสร็จ: ลองเอกสารรับเงินทุกชนิดที่ร้านอาจใช้
+    // ใบเสร็จ: ลองเอกสารรับเงินทุกชนิดที่ร้านใช้ (RE ใบเสร็จ · CA ขายเงินสด · INV ใบกำกับ/ใบเสร็จ) — เจอเลขนี้ (ไม่ถูกยกเลิก) = ชำระแล้ว
     for (const path of ['receipts', 'cash-invoices', 'tax-invoices']) {
       try { const hit = await search(path); if (hit) return { ok: true, paid: true, text: path + ' ' + (hit.documentSerial || '') } } catch (e) { if (/หลุดล็อกอิน/.test(String(e.message))) throw e }
     }

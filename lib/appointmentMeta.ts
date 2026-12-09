@@ -45,6 +45,7 @@ export const AP_PLATFORMS = ['Facebook', 'LineOA', 'Tiktok-Chat', 'Shopee-Chat',
 export const AP_WORK_BG: Record<string, string> = { 'รอนัดหมาย': '#ECE9E7', 'วัดหน้างาน': '#CFE0EA', 'ติดตั้ง': '#F9E0C3' }
 export const AP_STATUS_BG: Record<string, string> = { 'รอดำเนินการ': '#F6EFE4', 'เสร็จ': '#E3F3E0', 'เสร็จ50%': '#E2D5EC', 'รอแก้': '#F0C0B7' }
 export const AP_PAY_BG: Record<string, string> = { 'ยังไม่ชำระ': '#F6DFC6', 'ชำระแล้ว': '#E3F3E0' }
+export const AP_PAY_INK: Record<string, string> = { 'ยังไม่ชำระ': '#C79A4B', 'ชำระแล้ว': '#6F8F6A' }   // สีตัวหนังสือชุดเดียวกับช่องชำระของหมวดออเดอร์
 // จุดสีบนการ์ดปฏิทิน
 export const AP_DOT: Record<string, string> = { 'วัดหน้างาน': '#5ac8fa', 'ติดตั้ง': '#C79A4B', 'รอแก้': '#C0564A', 'เสร็จ50%': '#9A7BA0' }
 export const apDot = (a: Pick<Appointment, 'work_type' | 'status'>) =>

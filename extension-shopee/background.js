@@ -1,7 +1,7 @@
 // ทุก 15 นาที: เปิดแท็บ Seller Center (ปักหมุดไว้) วน 4 แท็บสถานะ → content.js อ่านออเดอร์ → ส่งเข้า donnaweb /api/shopee-sync
 const TABS = ['toship', 'shipping', 'completed', 'all']   // all = หาใบที่ "ยกเลิกแล้ว" (type=cancelled ของ Shopee คือหน้าคำขอยกเลิก ห้ามใช้)
 const ORDER_URL = (t) => `https://seller.shopee.co.th/portal/sale/order?type=${t}` + (t === 'toship' ? '&sort_by=ship_by_date_desc' : '')
-const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '', flow: false }
+const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '', flow: false, shopee: true }
 // TikTok Shop: วนแท็บเดียวกับ Shopee ต่อท้ายรอบ · โหมดทดลองแยกจาก Shopee (ttDry)
 const TT_TABS = ['to_ship', 'shipped', 'completed', 'cancellation']
 const TT_URL = (t) => `https://seller-th.tiktok.com/order?tab=${t}&selected_sort=6`
@@ -177,9 +177,10 @@ async function runSync() {
 
     // ── Shopee ──
     const shUrls = TABS.map(ORDER_URL), shWait = u => (/type=toship/.test(u) ? 20000 : 10000)   // toship ต้องรอกดตัวกรอง "ทั้งหมด"
-    let rows = await collect(tab, shUrls, shWait)
+    // ปิดดึง Shopee ได้ในหน้าตั้งค่า (เครื่องทดสอบที่ใช้แค่บอท FlowAccount)
+    let rows = c.shopee === false ? [] : await collect(tab, shUrls, shWait)
     if (rows === null && await waitLeaveLogin(tab.id)) rows = await collect(tab, shUrls, shWait)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
-    if (rows === null) {
+    if (c.shopee === false) { /* ปิดไว้ */ } else if (rows === null) {
       bad = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
     } else if (!rows.length) {

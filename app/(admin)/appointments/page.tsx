@@ -21,7 +21,7 @@ import { linesToHtml, openFormPrintWindow, type PrintLine } from '@/lib/orderPri
 import { ymdLocal } from '@/lib/thaiDate'
 import {
   type Appointment, AP_WORKS, AP_STATUSES, AP_TECHS, AP_ZONES, AP_PAYMENTS, AP_PLATFORMS,
-  AP_WORK_BG, AP_STATUS_BG, AP_PAY_BG, apDot, workPatch, datePatch, withHistory,
+  AP_WORK_BG, AP_STATUS_BG, AP_PAY_INK, apDot, workPatch, datePatch, withHistory,
 } from '@/lib/appointmentMeta'
 
 const DAYS = ['จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.']
@@ -142,12 +142,30 @@ function EditCell({ value, onSave, numeric, width = 140, placeholder = '—', bo
   )
 }
 
-const pill = (text: string, bg: string) => <span className="dn-pill" style={{ background: bg }}>{text}</span>
-const pick = (value: string, options: string[], bgs: Record<string, string> | null, onChange: (v: string) => void, blank = '—') => (
-  <CreamSelect value={value} onChange={onChange}
-    options={[...(value && !options.includes(value) ? [value] : []), ...options].map(o => ({ value: o, label: o }))}
-    renderValue={o => (bgs ? pill(o?.label || blank, (o && bgs[o.value]) || '#ECE9E7') : <span style={{ color: o ? 'var(--ink)' : 'var(--ink-4)' }}>{o?.label || blank}</span>)} />
-)
+// ช่องเลือกในตาราง = หน้าตาเดียวกับหมวดออเดอร์ (OrderWorkspace)
+//   มีสีพื้น (bgs) → ป้าย .dn-pill .ow-pill · ไม่มี → ตัวหนังสือ .cs-inline + ลูกศร · inks = สีตัวหนังสือ (เช่น ชำระ)
+const CHEV = <svg className="cs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
+const pick = (value: string, options: string[], bgs: Record<string, string> | null, onChange: (v: string) => void,
+  o: { blank?: string; inks?: Record<string, string>; icon?: (v: string) => React.ReactNode } = {}) => {
+  const opts = [...(o.blank !== undefined || (!bgs && !o.inks) ? [{ value: '', label: o.blank ?? '—' }] : []),
+    ...[...(value && !options.includes(value) ? [value] : []), ...options].map(x => ({ value: x, label: x, ...(o.inks?.[x] ? { color: o.inks[x] } : {}) }))]
+  if (bgs) return (
+    <CreamSelect value={value} onChange={onChange} className="dn-pill ow-pill" menuMinWidth={160}
+      style={{ color: '#6B4326', background: bgs[value] ?? '#EFE3D4' }}
+      options={opts} renderValue={c => <span>{c?.label || o.blank || '—'}</span>} />
+  )
+  const ink = value ? (o.inks?.[value] ?? 'var(--ink)') : 'var(--ink-4)'
+  return (
+    <CreamSelect value={value} onChange={onChange} className="cs-inline" menuMinWidth={150}
+      style={{ border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', outline: 'none', padding: 0, color: ink, fontWeight: o.inks && value ? 600 : 400,
+        display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}
+      options={opts} renderValue={c => (<>
+        {value && o.icon?.(value)}
+        <span className="cs-value" style={{ color: 'inherit' }}>{c?.label || o.blank || '—'}</span>
+        {CHEV}
+      </>)} />
+  )
+}
 
 export default function AppointmentsPage() {
   const [aps, setAps] = useState<Appointment[]>([])
@@ -322,13 +340,13 @@ export default function AppointmentsPage() {
 
   return (
     <div>
-      <div className="sc-head">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
         <div>
-          <h1 className="sc-title">งานติดตั้ง · นัดหมาย</h1>
-          <p className="sc-sub">นัดวัดหน้างานและติดตั้ง (เลข AP) — รายการสินค้า/ยอดอยู่ที่ออเดอร์ IN ในหมวดออเดอร์</p>
+          <h1 style={{ fontSize: 32, fontWeight: 700, color: '#4A3122', letterSpacing: '-0.5px' }}>นัดหมายงานติดตั้ง</h1>
+          <p style={{ fontSize: 15, color: 'var(--ink-2)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{aps.filter(a => (a.box || 'active') === 'active').length} นัดหมาย · วัดหน้างาน / ติดตั้ง (เลข AP)</p>
         </div>
-        <button className="sc-btn-primary" onClick={() => openAdd()}
-          style={{ padding: '9px 18px', borderRadius: 999, border: 'none', background: 'var(--brand)', color: '#fff', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}>+ เพิ่มนัดหมาย</button>
+        <button onClick={() => openAdd()}
+          style={{ background: 'var(--brand)', color: '#FFF8F0', border: 'none', borderRadius: 999, height: 46, padding: '0 26px', fontSize: 14.5, fontWeight: 600, cursor: 'pointer', boxShadow: '0 3px 10px rgba(158,106,73,0.35)' }}>＋ เพิ่มนัดหมาย</button>
       </div>
 
       {error && (
@@ -378,19 +396,20 @@ export default function AppointmentsPage() {
       </div>
 
       {cf.renderMenu(byMonth)}
-      <div className="dn-list-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 10, boxShadow: 'var(--shadow)', overflowX: 'auto' }}>
+      <div className="ow-card" style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 20, boxShadow: '0 4px 16px rgba(120,86,58,0.10)', position: 'relative' }}>
+      <div style={{ overflowX: 'auto' }}>
         {loading ? <div style={{ padding: 48, textAlign: 'center', color: 'var(--ink-3)' }}>กำลังโหลด…</div>
           : displayed.length === 0 ? <div style={{ padding: 48, textAlign: 'center', color: 'var(--ink-3)' }}>ไม่มีรายการ</div>
           : (
-          <table className="dn-list dn-rows" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
             <thead>
-              <tr style={{ borderBottom: '1px solid var(--border)', background: '#FAFAFA' }}>
+              <tr>
                 {COLS.filter(c => hc.show(c.id)).map(c => (
-                  <th key={c.id} style={{ textAlign: c.id === 'fee' ? 'right' : 'left', padding: '12px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>
+                  <th key={c.id} style={{ textAlign: c.id === 'fee' ? 'right' : 'left', padding: '10px 14px', fontWeight: 500, whiteSpace: 'nowrap' }}>
                     {filterDefs.some(f => f.id === c.id) ? cf.head(c.id, c.label) : c.label}
                   </th>
                 ))}
-                <th style={{ padding: '12px 14px' }} />
+                <th style={{ padding: '10px 14px' }} />
               </tr>
             </thead>
             <tbody>
@@ -419,14 +438,9 @@ export default function AppointmentsPage() {
                   work: pick(a.work_type, AP_WORKS, AP_WORK_BG, v => patchAp(a, workPatch(a, v))),
                   serial: <span style={{ fontWeight: 700 }}>{AP_SERIAL(a.serial_no)}</span>,
                   customer: <EditCell value={a.customer_name} bold onSave={v => patchAp(a, { customer_name: v || null })} />,
-                  platform: (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      {a.platform && <PlatformIcon name={a.platform} size={16} />}
-                      {pick(a.platform ?? '', AP_PLATFORMS, null, v => patchAp(a, { platform: v || null }))}
-                    </div>
-                  ),
+                  platform: pick(a.platform ?? '', AP_PLATFORMS, null, v => patchAp(a, { platform: v || null }), { icon: v => <PlatformIcon name={v} size={18} /> }),
                   fee: <EditCell value={a.measure_fee} numeric width={80} onSave={v => patchAp(a, { measure_fee: v === '' ? null : Number(v.replace(/,/g, '')) || 0 })} />,
-                  pay: pick(a.payment_status, AP_PAYMENTS, AP_PAY_BG, v => patchAp(a, { payment_status: v })),
+                  pay: pick(a.payment_status, AP_PAYMENTS, null, v => patchAp(a, { payment_status: v }), { inks: AP_PAY_INK }),
                   receipt: (
                     <div title={a.receipt_note ?? (a.receipt_no && a.payment_status !== 'ชำระแล้ว' ? 'รอบอทเช็คใน FlowAccount' : '')}>
                       <EditCell value={a.receipt_no} width={110} placeholder="ใส่เลขใบเสร็จ" onSave={v => patchAp(a, { receipt_no: v || null, receipt_note: null })} />
@@ -449,8 +463,8 @@ export default function AppointmentsPage() {
                   updated: <span style={{ color: 'var(--ink-3)', whiteSpace: 'nowrap' }} title={a.actor_name ?? ''}>{thDate(a.updated_at)}{a.actor_name ? ` · ${a.actor_name}` : ''}</span>,
                 }
                 return (
-                  <tr key={a.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    {COLS.filter(c => hc.show(c.id)).map(c => <td key={c.id} style={{ padding: '10px 14px', verticalAlign: 'middle' }}>{cells[c.id]}</td>)}
+                  <tr key={a.id}>
+                    {COLS.filter(c => hc.show(c.id)).map(c => <td key={c.id} style={{ padding: '8px 14px' }}>{cells[c.id]}</td>)}
                     <td style={{ padding: '6px 10px', textAlign: 'right' }}>
                       <button onClick={e => setMenu({ id: a.id, rect: (e.currentTarget as HTMLElement).getBoundingClientRect() })}
                         style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontSize: 16, color: 'var(--ink-3)', padding: '2px 8px' }}>⋯</button>
@@ -461,6 +475,7 @@ export default function AppointmentsPage() {
             </tbody>
           </table>
         )}
+      </div>
       </div>
 
       {/* เมนู ⋯ */}

@@ -64,22 +64,18 @@ export const rowColor = (ins: { installation_status?: string | null; work_type?:
 // คอลัมน์ของตารางงานติดตั้ง — ชุดเดียว/ลำดับเดียว ใช้ทั้งแท็บ "งานติดตั้ง" ในหมวดออเดอร์
 // และตารางรายการใต้ปฏิทินงานติดตั้ง (ทั้งสองหน้ามีปุ่ม "คอลัมน์" ติ๊กซ่อน/โชว์เอง)
 // ‼️ เพิ่ม/ย้ายคอลัมน์ที่นี่ที่เดียว แล้วไปเติมเซลล์ให้ครบทั้ง 2 หน้า
+// ชุดคอลัมน์ออเดอร์งานติดตั้ง (IN) — ระบบนัดหมายใหม่ 9ธ.ค.69 (วันนัด/งาน/ช่างติดตั้ง/โซน อยู่ที่นัดหมาย AP)
+// ‼️ ลำดับบนจอมาจาก JSX ใน OrderWorkspace — เพิ่ม/ย้ายคอลัมน์ต้องแก้ทั้งสองที่
 export const INSTALL_COLUMNS: { id: string; label: string }[] = [
-  { id: 'days', label: 'วันผลิตที่เหลือ' },
-  { id: 'deadline', label: 'วันที่นัดหมาย' }, { id: 'work', label: 'งาน' },
+  { id: 'days', label: 'วันที่เหลือ' }, { id: 'deadline', label: 'วันที่ต้องเสร็จ' },
   { id: 'print', label: 'ปริ้น' },
   { id: 'serial', label: 'Serial' }, { id: 'ap', label: 'มาจาก AP' }, { id: 'customer', label: 'ลูกค้า' }, { id: 'platform', label: 'แพลตฟอร์ม' },
   { id: 'items', label: 'รายการ' }, { id: 'total', label: 'ยอดทั้งหมด' },
   { id: 'payment', label: 'ชำระ' }, { id: 'paid', label: 'ชำระแล้ว' },
   { id: 'paybefore', label: 'ยอดชำระหลังติดตั้ง' },
-  { id: 'assigned', label: 'ลงออเดอร์' }, { id: 'admin', label: 'แอดมิน' },
-  { id: 'status', label: 'สถานะงาน' },
-  { id: 'done', label: 'งานเสร็จ' }, { id: 'installed', label: 'ติดตั้ง' },
-  { id: 'inststatus', label: 'สถานะ' },
-  { id: 'rail', label: 'สถานะราง' },
-  { id: 'created', label: 'วันที่สร้าง' }, { id: 'outsource', label: 'สั่งนอก' },
-  { id: 'province', label: 'จังหวัด' }, { id: 'zone', label: 'โซน' },
-  { id: 'insttech', label: 'ช่างติดตั้ง' }, { id: 'tech', label: 'ช่างเย็บ' },
+  { id: 'tech', label: 'ช่างเย็บ' }, { id: 'admin', label: 'แอดมิน' },
+  { id: 'status', label: 'สถานะงาน' }, { id: 'done', label: 'งานเสร็จ' },
+  { id: 'rail', label: 'สถานะราง' }, { id: 'created', label: 'วันที่สร้าง' },
   { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' }, { id: 'maps', label: 'Maps' },
   { id: 'notes', label: 'หมายเหตุ' }, { id: 'export', label: 'ส่งออก' },
   { id: 'updated', label: 'แก้ไขล่าสุด' },

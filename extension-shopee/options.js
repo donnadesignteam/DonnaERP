@@ -2,7 +2,7 @@ const F = ['server', 'key', 'every', 'user', 'pass', 'ttUser', 'ttPass', 'lzUser
 const $ = (id) => document.getElementById(id)
 // ช่องตั้งค่าโหลดครั้งเดียวตอนเปิด — ถ้าโหลดซ้ำทุกครั้งที่บอทเขียนสถานะ ค่าที่ติ๊กแต่ยังไม่กดบันทึกจะเด้งกลับ (บั๊ก 8 ธ.ค. 69)
 async function loadForm() {
-  const s = await chrome.storage.local.get([...F, 'dry', 'tiktok', 'ttDry', 'lazada', 'lzDry', 'line', 'flow'])
+  const s = await chrome.storage.local.get([...F, 'dry', 'tiktok', 'ttDry', 'lazada', 'lzDry', 'line', 'flow', 'shopee'])
   $('server').value = s.server || 'https://donna-erp.vercel.app'
   $('key').value = s.key || ''
   $('every').value = s.every || 15
@@ -10,6 +10,7 @@ async function loadForm() {
   $('pass').value = s.pass || ''
   for (const k of ['ttUser', 'ttPass', 'lzUser', 'lzPass', 'flowUser', 'flowPass']) $(k).value = s[k] || ''
   $('dry').checked = s.dry !== false
+  $('shopee').checked = s.shopee !== false
   $('tiktok').checked = !!s.tiktok
   $('ttDry').checked = s.ttDry !== false
   $('lazada').checked = !!s.lazada
@@ -37,7 +38,7 @@ $('save').onclick = async () => {
     user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, tiktok: $('tiktok').checked, ttDry: $('ttDry').checked, lazada: $('lazada').checked, lzDry: $('lzDry').checked, lastLoginTry: 0,
     ttUser: $('ttUser').value.trim(), ttPass: $('ttPass').value, lzUser: $('lzUser').value.trim(), lzPass: $('lzPass').value, ttLoginTry: 0, lzLoginTry: 0,
     flowUser: $('flowUser').value.trim(), flowPass: $('flowPass').value, flowLoginTry: 0,
-    flow: $('flow').checked, line: $('line').checked, lineUrl: $('lineUrl').value.trim(),
+    flow: $('flow').checked, shopee: $('shopee').checked, line: $('line').checked, lineUrl: $('lineUrl').value.trim(),
   })
   await chrome.runtime.sendMessage({ type: 'reschedule' })
   $('save').textContent = 'บันทึกแล้ว ✓'; setTimeout(() => ($('save').textContent = 'บันทึก'), 1500)
