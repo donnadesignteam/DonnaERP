@@ -4,7 +4,7 @@
 // คอลัมน์ในฐาน: order_entries.serial_no / claims.serial_no / return_parcels.serial_no (sql/add_serial_no.sql)
 //   ยกเว้นงานติดตั้งที่ installations.serial_no เก็บเป็นตัวเลขล้วนมาแต่เดิม ('0043') → เติม IN ตอนแสดงผลด้วย installSerial()
 
-export const SERIAL_PREFIX = { outside: 'DR', install: 'IN', claim: 'DM', return: 'BP' } as const
+export const SERIAL_PREFIX = { outside: 'DR', install: 'IN', claim: 'DM', return: 'BP', appointment: 'AP' } as const
 export type SerialKind = keyof typeof SERIAL_PREFIX
 
 // ตัวเลขในเลขที่ใบ ('DR0042' → 42 · ว่าง/ไม่มี → 0)
