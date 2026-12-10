@@ -18,6 +18,7 @@ async function loadForm() {
   $('lzDry').checked = s.lzDry !== false
   $('line').checked = !!s.line
   $('lineUrl').value = s.lineUrl || ''
+  $('lineAdminUrls').value = s.lineAdminUrls || ''
 }
 // สถานะ/รายงาน/ข้อมูลดิบ อัปเดตตามบอทได้ตลอด
 async function loadStatus() {
@@ -38,7 +39,7 @@ $('save').onclick = async () => {
     user: $('user').value.trim(), pass: $('pass').value, dry: $('dry').checked, tiktok: $('tiktok').checked, ttDry: $('ttDry').checked, lazada: $('lazada').checked, lzDry: $('lzDry').checked, lastLoginTry: 0,
     ttUser: $('ttUser').value.trim(), ttPass: $('ttPass').value, lzUser: $('lzUser').value.trim(), lzPass: $('lzPass').value, ttLoginTry: 0, lzLoginTry: 0,
     flowUser: $('flowUser').value.trim(), flowPass: $('flowPass').value, flowLoginTry: 0,
-    flow: $('flow').checked, shopee: $('shopee').checked, line: $('line').checked, lineUrl: $('lineUrl').value.trim(),
+    flow: $('flow').checked, shopee: $('shopee').checked, line: $('line').checked, lineUrl: $('lineUrl').value.trim(), lineAdminUrls: $('lineAdminUrls').value.trim(),
   })
   await chrome.runtime.sendMessage({ type: 'reschedule' })
   $('save').textContent = 'บันทึกแล้ว ✓'; setTimeout(() => ($('save').textContent = 'บันทึก'), 1500)
