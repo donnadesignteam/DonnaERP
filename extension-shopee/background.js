@@ -80,7 +80,7 @@ async function schedule() {
 }
 chrome.runtime.onInstalled.addListener(schedule)
 chrome.runtime.onStartup.addListener(schedule)
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sync') runSync() })
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sync' || a.name === 'sync-retry') runSync() })
 
 async function getTab() {
   const { tabId } = await chrome.storage.local.get('tabId')
@@ -99,7 +99,7 @@ function waitLoaded(tabId, timeout = 45000) {
 }
 
 // หลุดล็อกอิน → content.js กรอกรหัส+กดเข้าสู่ระบบเอง · รอให้แท็บออกจากหน้าล็อกอิน (ไม่งั้นบอทเปิดหน้าอื่นทับระหว่างกำลังล็อกอิน)
-// คืน true = เข้าได้แล้ว · false = ยังค้างหน้าล็อกอิน (ไม่มีรหัสในหน้าตั้งค่า / ติด OTP / สไลด์ยืนยัน / ลองไปแล้วไม่ถึง 30 นาที)
+// คืน true = เข้าได้แล้ว · false = ยังค้างหน้าล็อกอิน (ไม่มีรหัสในหน้าตั้งค่า / ติด OTP / สไลด์ยืนยัน / ลองไปแล้วไม่ถึง 2 นาที)
 async function waitLeaveLogin(tabId, ms = 60000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
@@ -169,7 +169,7 @@ async function runSync() {
   if (running) return
   running = true
   const msgs = []
-  let bad = false, dryAny = false, total = 0
+  let bad = false, dryAny = false, total = 0, loggedOut = false
   try {
     const c = await cfg()
     if (!c.key) { badge('!', '#d97706'); await setStatus({ ok: false, msg: 'ยังไม่ได้ใส่กุญแจ (SHOPEE_SYNC_KEY) ในหน้าตั้งค่า' }); return }
@@ -180,7 +180,7 @@ async function runSync() {
     let rows = await collect(tab, shUrls, shWait)
     if (rows === null && await waitLeaveLogin(tab.id)) rows = await collect(tab, shUrls, shWait)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
     if (rows === null) {
-      bad = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
+      bad = true; loggedOut = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
     } else if (!rows.length) {
       bad = true; msgs.push('Shopee: ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)')
@@ -207,7 +207,7 @@ async function runSync() {
       if (got === null) {
         const pre = x.platform === 'Tiktok' ? 'tt' : 'lz'
         const cred = await chrome.storage.local.get([pre + 'User', pre + 'Pass'])
-        bad = true; msgs.push(cred[pre + 'User'] && cred[pre + 'Pass']
+        bad = true; loggedOut = true; msgs.push(cred[pre + 'User'] && cred[pre + 'Pass']
           ? `${x.label} หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (ติด OTP / สไลด์ยืนยัน / รหัสผิด) ต้องให้คนล็อกอินเอง`
           : `${x.label} หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัส ${x.label} ในหน้าตั้งค่า บอทเลยล็อกอินเองไม่ได้`)
         notify(nid, `${x.label} หลุดล็อกอิน`, `เปิดแท็บที่ปักหมุดไว้ ไปที่ ${x.site} แล้วล็อกอินให้หน่อย`)
@@ -233,6 +233,8 @@ async function runSync() {
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
     if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
+    // หลุดล็อกอิน → ลองรอบใหม่ใน 3 นาที (ไม่ต้องรอรอบปกติ 15 นาที) จนกว่าจะเข้าได้
+    if (loggedOut) { chrome.alarms.create('sync-retry', { delayInMinutes: 3 }); msgs.push('จะลองล็อกอินใหม่อีกใน 3 นาที') }
     badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
     await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })
   } catch (e) {

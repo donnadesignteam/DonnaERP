@@ -199,7 +199,7 @@ window.addEventListener('message', (e) => {
   chrome.runtime.sendMessage({ type: 'orders', platform: IS_TT ? 'Tiktok' : IS_LZ ? 'Lazada' : 'Shopee', url: e.data.url, tab: new URLSearchParams(location.search).get(IS_TT ? 'tab' : IS_LZ ? 'status' : 'type') || '', rows, raw }).catch(() => {})
 })
 
-// ── หลุดล็อกอิน → กรอกรหัสที่ตั้งไว้ในหน้าตั้งค่า extension แล้วกดเข้าสู่ระบบ (ครั้งเดียวต่อ 30 นาที) ──
+// ── หลุดล็อกอิน → กรอกรหัสที่ตั้งไว้ในหน้าตั้งค่า extension แล้วกดเข้าสู่ระบบ (เว้นอย่างน้อย 2 นาทีต่อครั้ง) ──
 // เจอ OTP / จิ๊กซอว์ = บอทไม่ทำต่อ แจ้งเตือนให้คนที่ร้านทำเอง
 function setVal(el, v) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
@@ -210,12 +210,12 @@ async function tryLogin() {
   const isLogin = /signin|login/i.test(location.pathname) || location.hostname.startsWith('accounts.')
   if (!isLogin) return
   chrome.runtime.sendMessage({ type: 'login-page', url: location.origin + location.pathname }).catch(() => {})
-  // รหัสแยกแต่ละเจ้า (หน้าตั้งค่า extension) · ลองครั้งเดียวต่อ 30 นาทีต่อเจ้า
+  // รหัสแยกแต่ละเจ้า (หน้าตั้งค่า extension) · เว้น 2 นาทีต่อครั้งต่อเจ้า (กันกดรัวจนโดนล็อกบัญชี)
   const h = location.hostname
   const [uk, pk, tk] = /tiktok/.test(h) ? ['ttUser', 'ttPass', 'ttLoginTry'] : /lazada/.test(h) ? ['lzUser', 'lzPass', 'lzLoginTry'] : ['user', 'pass', 'lastLoginTry']
   const st = await chrome.storage.local.get([uk, pk, tk])
   const user = st[uk], pass = st[pk], lastTry = st[tk] || 0
-  if (!user || !pass || Date.now() - lastTry < 30 * 60_000) return
+  if (!user || !pass || Date.now() - lastTry < 2 * 60_000) return
   for (let i = 0; i < 20; i++) {
     const pw = document.querySelector('input[type=password]')
     const id = document.querySelector('input[name=loginKey], input#account, input[autocomplete=username], input[type=text], input[type=email], input[type=tel]')
