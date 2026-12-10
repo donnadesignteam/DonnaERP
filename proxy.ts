@@ -33,9 +33,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
-  // บอทดึงออเดอร์ Shopee (extension/shopee-sync บนคอมร้าน) — กุญแจ x-sync-key = env SHOPEE_SYNC_KEY · เปิดเฉพาะ /api/shopee-sync
+  // บอทดึงออเดอร์ Shopee (extension/shopee-sync บนคอมร้าน) — กุญแจ x-sync-key = env SHOPEE_SYNC_KEY · เปิดเฉพาะ /api/shopee-sync + /api/bot-alert (แจ้งเตือน Telegram)
   const syncKey = process.env.SHOPEE_SYNC_KEY
-  if (syncKey && syncKey.length >= 16 && pathname === '/api/shopee-sync' && request.headers.get('x-sync-key') === syncKey) {
+  if (syncKey && syncKey.length >= 16 && (pathname === '/api/shopee-sync' || pathname === '/api/bot-alert') && request.headers.get('x-sync-key') === syncKey) {
     return NextResponse.next()
   }
 
