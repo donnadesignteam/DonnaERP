@@ -139,8 +139,8 @@ function ScanContent() {
   const [staff, setStaff] = useState<StaffSession | null>(null)
   const [pickStage, setPickStage] = useState('')
   const [undoing, setUndoing] = useState(false)
-  // แผนกจัดส่งแล้วสแกนใบที่ผ้ายังไม่รีด แล้วเลือก "แพ็คราง" → บันทึกเป็นแพ็คราง (หน้าผล/ช่องรูปใช้ของแพ็คราง)
-  const [railInstead, setRailInstead] = useState(false)
+  // สแกนผิดแผนกแล้วเลือกเปลี่ยนในกล่องถาม (จัดส่งแล้ว↔แพ็คราง/แพ็ค) → หน้าผล/ช่องรูปใช้ของแผนกที่บันทึกจริง
+  const [overrideKey, setOverrideKey] = useState<string | null>(null)
 
   // ช่วยกันทำขั้นเดียวกันหลายคน — สแกนซ้ำแล้วถามว่าจะลงชื่อเพิ่มไหม (sql/scan_helpers.sql)
   const [joinInfo, setJoinInfo] = useState<{ stage: string; people: string[]; mine: boolean } | null>(null)
@@ -254,7 +254,7 @@ function ScanContent() {
     if (res?.cancelled) { try { html5.resume() } catch {}; busyRef.current = false; return }   // กดยกเลิกในกล่องยืนยันจัดส่ง
     // แผนกจัดส่งแล้ว: ติ๊กเสร็จ → ต่อด้วยสแกนบาร์โค้ดเลขพัสดุทันที
     // (QR เก่าของใบเคลมที่ runScan ส่งต่อไปงานเคลม ก็ได้ res.isClaim = true → บันทึกลงงานเคลม)
-    if (tech.stageKey === 'shipped' && res?.id && !res.railInstead) { startBarcode(res); return }
+    if (res?.id && (res.stageAs || tech.stageKey) === 'shipped') { startBarcode(res); return }
     // แผนกที่อัพโหลดรูปได้ → ค้างหน้าผลไว้ให้อัพรูปก่อน กด "สแกนต่อ" เอง
     // แผนกที่ไม่มีรูป → ค้างหน้าผล 4 วิ (ให้ทันเช็ก+กดยกเลิกถ้าสแกนผิด) แล้วกลับไปสแกนต่ออัตโนมัติ
     if ((UPLOAD_SLOTS[tech.stageKey] ?? []).length === 0 && !askJoinRef.current) {
@@ -376,7 +376,7 @@ function ScanContent() {
     shipNosRef.current = []; setShipNos([]); setShipMsg(''); setShipTyped('')
     if (savedCnt > 0) { setShipToast(`✓ บันทึก ${savedCnt} เลขพัสดุแล้ว`); setTimeout(() => setShipToast(''), 3000) }
     // แผนกจัดส่งมีช่องรูป → ค้างหน้าผลให้อัพรูปพัสดุก่อน กด "สแกนต่อ" เอง (เหมือนแพ็ค)
-    if ((UPLOAD_SLOTS[tech?.stageKey || ''] ?? []).length > 0 && info?.id) { setPhase('done'); return }
+    if ((UPLOAD_SLOTS[overrideKey || (tech?.stageKey || '')] ?? []).length > 0 && info?.id) { setPhase('done'); return }
     setPhase('scanning')
     try { scannerRef.current?.resume() } catch {}
     busyRef.current = false
@@ -456,7 +456,7 @@ function ScanContent() {
 
   // เลือกรูปแล้วยังไม่อัพ — ย่อรูปก่อน (ประหยัดพื้นที่ R2) แล้วเปิดหน้าเช็ครูป กดยืนยันค่อยอัพโหลดจริง
   async function pickPhoto(file: File, tag: string) {
-    const label = (UPLOAD_SLOTS[railInstead ? 'rail_pack' : (tech?.stageKey || '')] ?? []).find(s => s.tag === tag)?.label || 'รูปที่เลือก'
+    const label = (UPLOAD_SLOTS[overrideKey || (tech?.stageKey || '')] ?? []).find(s => s.tag === tag)?.label || 'รูปที่เลือก'
     const small = await compressImage(file, 1024, 0.7, { dept: resolveStage(tech?.stageKey || '')?.label })
     setPreview({ file: small, tag, url: URL.createObjectURL(small), label })
   }
@@ -481,7 +481,7 @@ function ScanContent() {
       const ext = (file.name.split('.').pop() || 'jpg').toLowerCase()
       if (order.isClaim) {
         const publicUrl = await uploadPackingFile(file, `claims/${order.id}/${tag}-${Date.now()}.${ext}`)
-        const label = (UPLOAD_SLOTS[railInstead ? 'rail_pack' : (tech?.stageKey || '')] ?? []).find(s => s.tag === tag)?.label || ''
+        const label = (UPLOAD_SLOTS[overrideKey || (tech?.stageKey || '')] ?? []).find(s => s.tag === tag)?.label || ''
         const { data: row, error: rErr } = await supabase.from('claims').select('photos').eq('id', order.id).single()
         if (rErr) throw rErr
         const cur = Array.isArray(row?.photos) ? row.photos : []
@@ -607,7 +607,7 @@ function ScanContent() {
     const stage = resolveStage(t.stageKey)
     if (!stage) { setPhase('error'); setMsg('ไม่พบแผนกของผู้ใช้ กรุณาตั้งค่าใหม่'); return null }
     if (!id && !ord) { setPhase('noorder'); setMsg(''); return null }
-    setUploadedCnt({}); setUploadErr(''); setPhotos([]); photoOwnerRef.current = null; setJoinInfo(null); askJoinRef.current = false; setRailInstead(false)
+    setUploadedCnt({}); setUploadErr(''); setPhotos([]); photoOwnerRef.current = null; setJoinInfo(null); askJoinRef.current = false; setOverrideKey(null)
     setPhase('working')
     // ช่างติดตั้ง: RPC แยก — เช็กว่าเป็นงานติดตั้ง แล้วตั้งสถานะติดตั้งสำเร็จ (sql/install_scan.sql)
     const advance = (orderId: string) => t.stageKey === 'install' ? supabase.rpc('install_scan_advance', {
@@ -627,7 +627,8 @@ function ScanContent() {
     // ‼️ 9ธ.ค.69 แผนกตัด/เย็บ สแกนใบที่ไม่มีผ้า (ใบราง/อุปกรณ์) ไม่ได้ — เคสจริง ช่าง 4 คนสแกนเย็บใบราง 26120303TRC8EE แทนใบผ้า …ED ยอดหาย 85 ม.
     //    ต้องเช็กรายการก่อนเดินสถานะ → แผนกนี้ไม่ยิง RPC ล่วงหน้า
     const needFabric = t.stageKey === 'cut' || t.stageKey === 'sew'
-    const early = id && t.stageKey !== 'shipped' && !needFabric ? Promise.resolve(advance(id)) : null   // Promise.resolve = ยิงทันที (builder ของ supabase ไม่ยิงจนกว่าจะ then)
+    const packLike = t.stageKey === 'pack' || t.stageKey === 'rail_pack'   // ต้องดูสถานะก่อน (อาจถามว่าจะจัดส่งเลยไหม)
+    const early = id && t.stageKey !== 'shipped' && !needFabric && !packLike ? Promise.resolve(advance(id)) : null   // Promise.resolve = ยิงทันที (builder ของ supabase ไม่ยิงจนกว่าจะ then)
     const o = await findOrder(id, ord)
     if (!o) { setOrder({ order_number: ord || `id:${id}` }); setPhase('noorder'); return null }
     if ('__claimId' in o) return runClaimScan(t, o.__claimId)   // QR เก่าของใบเคลม → เดินสถานะงานเคลมแทน
@@ -639,8 +640,19 @@ function ScanContent() {
       if (hasFabric && rank >= 0 && rank < statusRank('รีดแล้ว')
         && await ask(`ผ้าม่านใบนี้ยังไม่ได้รีด (สถานะตอนนี้: ${o.order_status || 'รอดำเนินการ'}) — แค่แพ็คราง ใช่ไหม?`, { okText: 'ใช่ แพ็คราง', cancelText: 'ส่งจริงทั้งใบ' })) {
         const r = await runScan({ ...t, stageKey: 'rail_pack' }, id, ord)
-        setRailInstead(true)
-        return r ? { ...r, railInstead: true } : r
+        setOverrideKey('rail_pack')
+        return r ? { ...r, stageAs: 'rail_pack' } : r
+      }
+    }
+    // กลับด้าน: แผนกแพ็ค/แพ็คราง สแกนใบที่ผ้าแพ็คเสร็จแล้ว (แพ็คแล้ว/รอจัดส่ง) — อาจตั้งใจกดจัดส่ง
+    if (packLike) {
+      const st = o.order_status || 'รอดำเนินการ'
+      if ((st === 'แพ็คแล้ว' || st === 'รอจัดส่ง')
+        && await ask(`ใบนี้พร้อมส่งแล้ว (สถานะตอนนี้: ${st}) — จะบันทึกจัดส่งเลยไหม?`, { okText: 'จัดส่งเลย', cancelText: 'แพ็ค' })) {
+        const r = await runScan({ ...t, stageKey: 'shipped' }, id, ord)
+        if (!r || r.cancelled) return r
+        setOverrideKey('shipped')
+        return { ...r, stageAs: 'shipped' }
       }
     }
     if (t.stageKey === 'shipped' && !(await askShip({ title: o.order_number || o.customer_name || 'ไม่มีเลขคำสั่งซื้อ', sub: o.order_number ? o.customer_name : '', unpaid: isOwnSale(o) ? payOf(o).remain : null }))) return cancelShipped()
@@ -803,10 +815,10 @@ function ScanContent() {
     )
   }
 
-  const stage = resolveStage(railInstead ? 'rail_pack' : tech.stageKey)
+  const stage = resolveStage(overrideKey || tech.stageKey)
   const stageColor = '#2563eb'
   // งานเคลมใช้ช่องรูปชุดเดียวกับออเดอร์ (เก็บลง claims.photos แทน packing_photos)
-  const slots = UPLOAD_SLOTS[railInstead ? 'rail_pack' : tech.stageKey] ?? []
+  const slots = UPLOAD_SLOTS[overrideKey || tech.stageKey] ?? []
   // อัพรูปได้เมื่อเจอออเดอร์แล้ว (done หรือ already — เผื่อสแกนซ้ำเพื่อเพิ่มรูป)
   const canUpload = slots.length > 0 && (phase === 'done' || phase === 'already' || phase === 'joined') && order?.id
 
