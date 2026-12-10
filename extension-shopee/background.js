@@ -49,7 +49,7 @@ async function runLine(c, tab, msgs) {
     await waitLoaded(tab.id)
     await sleep(5000)
     const r = await chrome.tabs.sendMessage(tab.id, { type: 'line-reply', no: n.no, text: lineText(n) }).catch(e => ({ ok: false, err: String(e && e.message || e) }))
-    if (r && r.ok) { if (r.skipped) skip++; else sent++; continue }
+    if (r && r.ok) { if (r.skipped) skip++; else { sent++; await logDay('LINE OA', { line: [n.no] }) } continue }
     n.tries = (n.tries || 0) + 1
     if (n.tries < 3) left.push(n)
     msgs.push(`LINE: แจ้งยกเลิก ${n.no} ไม่สำเร็จ (${(r && r.err) || 'ไม่ทราบสาเหตุ'})${n.tries < 3 ? ' จะลองใหม่รอบหน้า' : ' เลิกลองแล้ว'}`)
@@ -97,6 +97,17 @@ async function plat(name, state, msg) {
   plats[name] = { state, msg: String(msg || ''), at: new Date().toISOString() }
   await chrome.storage.local.set({ plats })
 }
+// สรุปรายวันให้หน้า status.html — days[YYYY-MM-DD][ชื่อเจ้า][ประเภท] = เลขออเดอร์ (ไม่ซ้ำ) · เก็บ 7 วัน
+async function logDay(name, kinds) {
+  if (!Object.values(kinds).some(a => a && a.length)) return
+  const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const { days = {} } = await chrome.storage.local.get('days')
+  const p = ((days[day] ||= {})[name] ||= {})
+  for (const [k, arr] of Object.entries(kinds)) for (const no of arr || []) { if (!(p[k] ||= []).includes(no)) p[k].push(no) }
+  for (const k of Object.keys(days).sort().slice(0, -7)) delete days[k]
+  await chrome.storage.local.set({ days })
+}
+const dayKinds = j => ({ new: j.inserted, shipped: j.shipped, cancelled: j.cancelled, dropoff: j.dropoff })
 function badge(text, color) { chrome.action.setBadgeText({ text }); chrome.action.setBadgeBackgroundColor({ color }) }
 function notify(id, title, message) {
   chrome.notifications.create(id, { type: 'basic', iconUrl: 'icon.png', title, message, priority: 2, requireInteraction: true })
@@ -148,6 +159,7 @@ async function postRows(c, platform, rows, dry) {
   const j = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(`${platform}: ${j.error || `เว็บตอบ ${res.status}`}`)
   const n = (j.inserted?.length || 0) + (j.shipped?.length || 0) + (j.cancelled?.length || 0) + (j.dropoff?.length || 0)
+  if (!dry) await logDay(platform === 'Tiktok' ? 'TikTok' : platform, dayKinds(j))
   return { n, j, msg: `${platform}${dry ? ' [ทดลอง ไม่ได้บันทึก]' : ''}: อ่าน ${rows.length} ใบ · ใหม่ ${j.inserted?.length || 0} · จัดส่งแล้ว ${j.shipped?.length || 0} · ยกเลิก ${j.cancelled?.length || 0} · drop-off ${j.dropoff?.length || 0}` }
 }
 // เปิดทีละแท็บสถานะ ให้ content.js อ่าน → คืนแถวทั้งหมด หรือ null ถ้าหลุดล็อกอิน
@@ -315,6 +327,7 @@ async function maybeReport(c, tab, force) {
     const j = await res.json().catch(() => ({}))
     if (!res.ok) throw new Error(j.error || `เว็บตอบ ${res.status}`)
     await chrome.storage.local.set({ reportTry: { date: today, n: 9, done: true } })
+    if (!c.dry) await logDay('Shopee', dayKinds(j))
     await queueLine(j.cancelNotes)   // ส่งเข้า LINE รอบ 15 นาทีถัดไป
     await setReport(`${c.dry ? '[ทดลอง ไม่ได้บันทึก] ' : ''}อ่าน ${j.seen || 0} ใบ · ใหม่ ${j.inserted?.length || 0} · จัดส่งแล้ว ${j.shipped?.length || 0} · ยกเลิก ${j.cancelled?.length || 0} · drop-off ${j.dropoff?.length || 0} · แก้วันชำระ ${j.dated?.length || 0}`)
   } catch (e) {
