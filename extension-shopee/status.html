@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="th"><head><meta charset="utf-8"><title>สถานะบอท Donna</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:0;padding:14px;width:380px;color:#111;background:#fafafa}
+body.full{width:auto;max-width:520px;margin:0 auto;padding:24px}
+.top{display:flex;align-items:center;gap:8px;margin-bottom:12px}
+h1{font-size:16px;margin:0;flex:1}
+.sum{padding:10px 12px;border-radius:10px;margin-bottom:10px;font-weight:600}
+.sum.ok{background:#dcfce7;color:#166534}.sum.bad{background:#fee2e2;color:#991b1b}.sum.warn{background:#fef3c7;color:#92400e}
+.card{background:#fff;border:1px solid #e5e5e5;border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.head{display:flex;align-items:center;gap:8px}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.ok .dot{background:#16a34a}.down .dot{background:#dc2626}.warn .dot{background:#f59e0b}.none .dot{background:#d4d4d4}
+.name{font-weight:700;flex:1}
+.st{font-size:13px;font-weight:600}
+.ok .st{color:#16a34a}.down .st{color:#dc2626}.warn .st{color:#b45309}.none .st{color:#737373}
+.msg{font-size:12px;color:#525252;margin-top:4px}
+.when{font-size:11px;color:#a3a3a3;margin-top:2px}
+button{padding:7px 12px;border:0;border-radius:8px;background:#111;color:#fff;cursor:pointer;font:inherit;font-size:13px}
+button.sec{background:#e5e5e5;color:#111}
+button.red{background:#dc2626;margin-top:8px}
+#run{font-size:12px;color:#2563eb;margin-bottom:8px}
+</style></head><body>
+<div class="top"><h1>สถานะบอท Donna</h1><button id="full" class="sec" title="เปิดเป็นแท็บ">⤢</button><button id="opt" class="sec">ตั้งค่า</button></div>
+<div id="sum" class="sum"></div>
+<div id="run"></div>
+<div id="cards"></div>
+<button id="now" style="width:100%;margin-top:4px">ดึงเดี๋ยวนี้</button>
+<script src="status.js"></script>
+</body></html>

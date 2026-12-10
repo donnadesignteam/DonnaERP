@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Donna Shopee Sync",
-  "version": "1.10.3",
+  "version": "1.10.4",
   "description": "ดึงออเดอร์ Shopee + TikTok Shop + Lazada เข้า donnaweb อัตโนมัติทุก 15 นาที + แจ้งยกเลิกเข้า LINE",
   "background": {
     "service_worker": "background.js"
@@ -22,7 +22,7 @@
   ],
   "action": {
     "default_title": "Donna Shopee Sync",
-    "default_popup": "options.html"
+    "default_popup": "status.html"
   },
   "options_page": "options.html",
   "content_scripts": [

@@ -33,10 +33,11 @@ async function runLine(c, tab, msgs) {
     await waitLoaded(tab.id)
     await sleep(5000)
     const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
-    if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false) }
+    if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false); await plat('LINE OA', 'ok', 'ล็อกอินอยู่') }
     else {
       await loginAlert(c, 'LINE OA', true, 'บอทเข้าเองไม่ได้ (ต้องใช้ OTP จากอีเมล) ล็อกอิน chat.line.biz ด้วยอีเมลร้าน+OTP · ระหว่างนี้แจ้งยกเลิกเข้ากลุ่มไม่ได้', 1)
       msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
+      await plat('LINE OA', 'down', 'หลุดล็อกอิน — ล็อกอินด้วยอีเมลร้าน + OTP จากอีเมล')
       notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
     }
     return true
@@ -89,6 +90,12 @@ async function loginAlert(c, name, down, detail, need = 2) {
   await fetch(c.server.replace(/\/$/, '') + '/api/bot-alert', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key }, body: JSON.stringify({ text }),
   }).catch(() => {})
+}
+// สถานะรายเจ้าให้หน้า status.html · state: ok / down (หลุดล็อกอิน) / warn (ทำงานแต่มีปัญหา)
+async function plat(name, state, msg) {
+  const { plats = {} } = await chrome.storage.local.get('plats')
+  plats[name] = { state, msg: String(msg || ''), at: new Date().toISOString() }
+  await chrome.storage.local.set({ plats })
 }
 function badge(text, color) { chrome.action.setBadgeText({ text }); chrome.action.setBadgeBackgroundColor({ color }) }
 function notify(id, title, message) {
@@ -189,6 +196,7 @@ async function fillTtNames(c, tab, rows) {
 async function runSync() {
   if (running) return
   running = true
+  chrome.storage.local.set({ syncRunning: Date.now() })
   const msgs = []
   let bad = false, dryAny = false, total = 0, loggedOut = false
   try {
@@ -204,18 +212,21 @@ async function runSync() {
       bad = true; loggedOut = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
       await loginAlert(c, 'Shopee', true, 'บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / จิ๊กซอว์ / รหัสผิด)')
+      await plat('Shopee', 'down', 'หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / จิ๊กซอว์ / รหัสผิด)')
     } else if (!rows.length) {
       await loginAlert(c, 'Shopee', false)
       bad = true; msgs.push('Shopee: ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)')
+      await plat('Shopee', 'warn', 'ไม่เจอออเดอร์ในหน้า (หน้าอาจโหลดไม่ทัน)')
     } else {
       await loginAlert(c, 'Shopee', false)
       try {
         const r = await postRows(c, 'Shopee', rows, c.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!c.dry
+        await plat('Shopee', 'ok', r.msg.replace(/^Shopee:? ?/, ''))
         await queueLine(r.j.cancelNotes)
         chrome.notifications.clear('login')
         await setStatus({ sample: rows.slice(0, 5), result: r.j })
-      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
+      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat('Shopee', 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
       await maybeReport(c, tab, false)
     }
 
@@ -236,11 +247,12 @@ async function runSync() {
           : `${x.label} หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัส ${x.label} ในหน้าตั้งค่า บอทเลยล็อกอินเองไม่ได้`)
         notify(nid, `${x.label} หลุดล็อกอิน`, `เปิดแท็บที่ปักหมุดไว้ ไปที่ ${x.site} แล้วล็อกอินให้หน่อย`)
         await loginAlert(c, x.label, true, cred[pre + 'User'] && cred[pre + 'Pass'] ? 'บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / สไลด์ยืนยัน / รหัสผิด)' : 'ยังไม่ได้ใส่อีเมล/รหัสในหน้าตั้งค่าบอท')
+        await plat(x.label, 'down', cred[pre + 'User'] && cred[pre + 'Pass'] ? 'หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / สไลด์ยืนยัน / รหัสผิด)' : 'หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัสในหน้าตั้งค่า')
         continue
       }
       chrome.notifications.clear(nid)
       await loginAlert(c, x.label, false)
-      if (!got.length) { msgs.push(`${x.label}: ไม่เจอออเดอร์ในหน้า (ยังไม่มีออเดอร์ / หน้าโหลดไม่ทัน / เว็บเปลี่ยนรูปแบบข้อมูล)`); continue }
+      if (!got.length) { msgs.push(`${x.label}: ไม่เจอออเดอร์ในหน้า (ยังไม่มีออเดอร์ / หน้าโหลดไม่ทัน / เว็บเปลี่ยนรูปแบบข้อมูล)`); await plat(x.label, 'ok', 'ล็อกอินอยู่ · ไม่มีออเดอร์ในหน้า'); continue }
       try {
         if (x.platform === 'Tiktok') {
           const { ttNames: before = {} } = await chrome.storage.local.get('ttNames')
@@ -252,9 +264,10 @@ async function runSync() {
         }
         const r = await postRows(c, x.platform, got, x.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!x.dry
+        await plat(x.label, 'ok', r.msg.replace(/^\w+:? ?/, ''))
         await queueLine(r.j.cancelNotes)
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
-      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
+      } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat(x.label, 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
     if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
@@ -268,6 +281,7 @@ async function runSync() {
     await setStatus({ ok: false, msg: 'บอทสะดุด: ' + (e && e.message || e) })
   } finally {
     running = false
+    chrome.storage.local.remove('syncRunning')
   }
 }
 
