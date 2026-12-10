@@ -18,7 +18,7 @@ async function flowTab() {
 
 // ── กันหลุดล็อกอิน ──
 // ทุก 20 นาทีรีโหลดแท็บ FlowAccount ที่ปักหมุด (ระบบเห็นว่ายังใช้งาน → ต่ออายุ session)
-// ถ้าเจอหน้าล็อกอิน → กรอกอีเมล/รหัสจากหน้าตั้งค่าแล้วกดเข้าสู่ระบบ (ลองครั้งเดียวต่อ 30 นาที) · ไม่ผ่าน = เด้งเตือนให้คนล็อกอินเอง
+// ถ้าเจอหน้าล็อกอิน → กรอกอีเมล/รหัสจากหน้าตั้งค่าแล้วกดเข้าสู่ระบบ (เว้น 2 นาทีต่อครั้ง) · ไม่ผ่าน = เด้งเตือนให้คนล็อกอินเอง
 const isFlowLogin = (u) => !/advance\.flowaccount\.com\/[^/]+\/business/.test(u || '') || /login|signin|auth/i.test(u || '')
 function flowFillLogin(user, pass) {   // รันในหน้าล็อกอิน
   const vis = (e) => !!(e && e.offsetParent)
@@ -36,22 +36,23 @@ function flowFillLogin(user, pass) {   // รันในหน้าล็อ�
 }
 async function flowEnsureLogin(tabId) {
   const t = await chrome.tabs.get(tabId).catch(() => null)
-  if (!t || !isFlowLogin(t.url)) { chrome.notifications.clear('flow-login'); return true }
+  if (!t || !isFlowLogin(t.url)) { chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false); return true }
   const s = await chrome.storage.local.get(['flowUser', 'flowPass', 'flowLoginTry'])
-  if (s.flowUser && s.flowPass && Date.now() - (s.flowLoginTry || 0) > 30 * 60_000) {
+  if (s.flowUser && s.flowPass && Date.now() - (s.flowLoginTry || 0) > 2 * 60_000) {
     await chrome.storage.local.set({ flowLoginTry: Date.now() })
     await chrome.scripting.executeScript({ target: { tabId }, func: flowFillLogin, args: [s.flowUser, s.flowPass] }).catch(() => null)
     for (let i = 0; i < 15; i++) {   // รอเข้าระบบสูงสุด ~45 วิ
       await sleep(3000)
       const u = (await chrome.tabs.get(tabId).catch(() => ({}))).url
       if (u && !isFlowLogin(u)) {
-        chrome.notifications.clear('flow-login')
+        chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false)
         if (!/\/business\/quotations/.test(u)) { await chrome.tabs.update(tabId, { url: FLOW_HOME }); await waitLoaded(tabId) }
         await sleep(8000)
         return true
       }
     }
   }
+  await loginAlert(await cfg(), 'FlowAccount', true, s.flowUser && s.flowPass ? 'บอทลองล็อกอินเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน)' : 'ยังไม่ได้ใส่อีเมล/รหัส FlowAccount ในหน้าตั้งค่าบอท', 1)
   notify('flow-login', 'FlowAccount หลุดล็อกอิน', s.flowUser && s.flowPass
     ? 'บอทลองล็อกอินเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน) — เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย'
     : 'เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย (หรือใส่อีเมล/รหัสในหน้าตั้งค่า บอทจะล็อกอินเอง)')

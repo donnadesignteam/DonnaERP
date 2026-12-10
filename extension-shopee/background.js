@@ -33,8 +33,9 @@ async function runLine(c, tab, msgs) {
     await waitLoaded(tab.id)
     await sleep(5000)
     const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
-    if (p && p.ok) chrome.notifications.clear('line-login')
+    if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false) }
     else {
+      await loginAlert(c, 'LINE OA', true, 'บอทเข้าเองไม่ได้ (ต้องใช้ OTP จากอีเมล) ล็อกอิน chat.line.biz ด้วยอีเมลร้าน+OTP · ระหว่างนี้แจ้งยกเลิกเข้ากลุ่มไม่ได้', 1)
       msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
       notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
     }
@@ -69,6 +70,26 @@ async function setStatus(patch) {
   const { status = {} } = await chrome.storage.local.get('status')
   await chrome.storage.local.set({ status: { ...status, ...patch, at: new Date().toISOString() } })
 }
+// แจ้งเตือน Telegram (ผ่าน donnaweb /api/bot-alert) — หลุดล็อกอินแล้วบอทเข้าเองไม่ได้ 2 รอบติด (~6 นาที) แจ้งครั้งเดียว · กลับเข้าได้แล้วแจ้งอีกครั้ง
+async function loginAlert(c, name, down, detail, need = 2) {
+  const { loginState = {} } = await chrome.storage.local.get('loginState')
+  const s = loginState[name] || { fails: 0, alerted: false }
+  let text = ''
+  if (down) {
+    s.fails++
+    if (s.fails >= need && !s.alerted) { s.alerted = true; text = `⚠️ ${name} หลุดล็อกอิน — ${detail}
+เข้าไปล็อกอินที่คอมร้านให้หน่อย` }
+  } else {
+    if (s.alerted) text = `✅ ${name} กลับมาล็อกอินได้แล้ว`
+    s.fails = 0; s.alerted = false
+  }
+  loginState[name] = s
+  await chrome.storage.local.set({ loginState })
+  if (!text || !c.key) return
+  await fetch(c.server.replace(/\/$/, '') + '/api/bot-alert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key }, body: JSON.stringify({ text }),
+  }).catch(() => {})
+}
 function badge(text, color) { chrome.action.setBadgeText({ text }); chrome.action.setBadgeBackgroundColor({ color }) }
 function notify(id, title, message) {
   chrome.notifications.create(id, { type: 'basic', iconUrl: 'icon.png', title, message, priority: 2, requireInteraction: true })
@@ -80,7 +101,7 @@ async function schedule() {
 }
 chrome.runtime.onInstalled.addListener(schedule)
 chrome.runtime.onStartup.addListener(schedule)
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sync') runSync() })
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sync' || a.name === 'sync-retry') runSync() })
 
 async function getTab() {
   const { tabId } = await chrome.storage.local.get('tabId')
@@ -99,7 +120,7 @@ function waitLoaded(tabId, timeout = 45000) {
 }
 
 // หลุดล็อกอิน → content.js กรอกรหัส+กดเข้าสู่ระบบเอง · รอให้แท็บออกจากหน้าล็อกอิน (ไม่งั้นบอทเปิดหน้าอื่นทับระหว่างกำลังล็อกอิน)
-// คืน true = เข้าได้แล้ว · false = ยังค้างหน้าล็อกอิน (ไม่มีรหัสในหน้าตั้งค่า / ติด OTP / สไลด์ยืนยัน / ลองไปแล้วไม่ถึง 30 นาที)
+// คืน true = เข้าได้แล้ว · false = ยังค้างหน้าล็อกอิน (ไม่มีรหัสในหน้าตั้งค่า / ติด OTP / สไลด์ยืนยัน / ลองไปแล้วไม่ถึง 2 นาที)
 async function waitLeaveLogin(tabId, ms = 60000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
@@ -169,7 +190,7 @@ async function runSync() {
   if (running) return
   running = true
   const msgs = []
-  let bad = false, dryAny = false, total = 0
+  let bad = false, dryAny = false, total = 0, loggedOut = false
   try {
     const c = await cfg()
     if (!c.key) { badge('!', '#d97706'); await setStatus({ ok: false, msg: 'ยังไม่ได้ใส่กุญแจ (SHOPEE_SYNC_KEY) ในหน้าตั้งค่า' }); return }
@@ -183,11 +204,14 @@ async function runSync() {
     let rows = c.shopee === false ? [] : await collect(tab, shUrls, shWait)
     if (rows === null && await waitLeaveLogin(tab.id)) rows = await collect(tab, shUrls, shWait)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
     if (c.shopee === false) { /* ปิดไว้ */ } else if (rows === null) {
-      bad = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
+      bad = true; loggedOut = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
       notify('login', 'Shopee หลุดล็อกอิน', 'เปิดแท็บ Shopee ที่ปักหมุดไว้ แล้วล็อกอิน/ลากจิ๊กซอว์ให้หน่อย บอทจะทำงานต่อเอง')
+      await loginAlert(c, 'Shopee', true, 'บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / จิ๊กซอว์ / รหัสผิด)')
     } else if (!rows.length) {
+      await loginAlert(c, 'Shopee', false)
       bad = true; msgs.push('Shopee: ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)')
     } else {
+      await loginAlert(c, 'Shopee', false)
       try {
         const r = await postRows(c, 'Shopee', rows, c.dry)
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!c.dry
@@ -210,13 +234,15 @@ async function runSync() {
       if (got === null) {
         const pre = x.platform === 'Tiktok' ? 'tt' : 'lz'
         const cred = await chrome.storage.local.get([pre + 'User', pre + 'Pass'])
-        bad = true; msgs.push(cred[pre + 'User'] && cred[pre + 'Pass']
+        bad = true; loggedOut = true; msgs.push(cred[pre + 'User'] && cred[pre + 'Pass']
           ? `${x.label} หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (ติด OTP / สไลด์ยืนยัน / รหัสผิด) ต้องให้คนล็อกอินเอง`
           : `${x.label} หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัส ${x.label} ในหน้าตั้งค่า บอทเลยล็อกอินเองไม่ได้`)
         notify(nid, `${x.label} หลุดล็อกอิน`, `เปิดแท็บที่ปักหมุดไว้ ไปที่ ${x.site} แล้วล็อกอินให้หน่อย`)
+        await loginAlert(c, x.label, true, cred[pre + 'User'] && cred[pre + 'Pass'] ? 'บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / สไลด์ยืนยัน / รหัสผิด)' : 'ยังไม่ได้ใส่อีเมล/รหัสในหน้าตั้งค่าบอท')
         continue
       }
       chrome.notifications.clear(nid)
+      await loginAlert(c, x.label, false)
       if (!got.length) { msgs.push(`${x.label}: ไม่เจอออเดอร์ในหน้า (ยังไม่มีออเดอร์ / หน้าโหลดไม่ทัน / เว็บเปลี่ยนรูปแบบข้อมูล)`); continue }
       try {
         if (x.platform === 'Tiktok') {
@@ -236,6 +262,8 @@ async function runSync() {
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
     if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
+    // หลุดล็อกอิน → ลองรอบใหม่ใน 3 นาที (ไม่ต้องรอรอบปกติ 15 นาที) จนกว่าจะเข้าได้
+    if (loggedOut) { chrome.alarms.create('sync-retry', { delayInMinutes: 3 }); msgs.push('จะลองล็อกอินใหม่อีกใน 3 นาที') }
     badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
     await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })
   } catch (e) {
