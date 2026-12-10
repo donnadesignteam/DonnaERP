@@ -20,11 +20,23 @@ button{padding:7px 12px;border:0;border-radius:8px;background:#111;color:#fff;cu
 button.sec{background:#e5e5e5;color:#111}
 button.red{background:#dc2626;margin-top:8px}
 #run{font-size:12px;color:#2563eb;margin-bottom:8px}
+h2{font-size:14px;margin:16px 0 8px}
+.chips{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.chip{padding:4px 9px;border-radius:999px;background:#e5e5e5;font-size:12px;cursor:pointer;border:0;color:#111}
+.chip.on{background:#111;color:#fff}
+.day{background:#fff;border:1px solid #e5e5e5;border-radius:10px;padding:4px 12px}
+.drow{padding:7px 0;border-bottom:1px solid #f0f0f0}.drow:last-child{border:0}
+.drow b{display:inline-block;min-width:80px}
+.num{display:inline-block;margin-right:10px;font-size:13px}
+details{font-size:11px;color:#737373;margin-top:3px}summary{cursor:pointer}
 </style></head><body>
 <div class="top"><h1>สถานะบอท Donna</h1><button id="full" class="sec" title="เปิดเป็นแท็บ">⤢</button><button id="opt" class="sec">ตั้งค่า</button></div>
 <div id="sum" class="sum"></div>
 <div id="run"></div>
 <div id="cards"></div>
 <button id="now" style="width:100%;margin-top:4px">ดึงเดี๋ยวนี้</button>
+<h2>สรุปที่บอทอัปเดต</h2>
+<div id="chips" class="chips"></div>
+<div id="day" class="day"></div>
 <script src="status.js"></script>
 </body></html>

@@ -38,6 +38,32 @@ async function render() {
   document.querySelectorAll('button[data-url]').forEach(b => b.onclick = () => chrome.tabs.create({ url: b.dataset.url }))
 }
 
+// ── สรุปรายวัน ──
+const KIND = { new: 'ออเดอร์ใหม่', shipped: 'จัดส่งแล้ว', cancelled: 'ยกเลิก', dropoff: 'drop-off', line: 'แจ้งยกเลิกเข้า LINE' }
+let pick = null
+function dayLabel(k, i) {
+  if (i === 0 && k === todayKey()) return 'วันนี้'
+  const d = new Date(k + 'T00:00'); return d.toLocaleDateString('th-TH', { weekday: 'short', day: 'numeric', month: 'short' })
+}
+function todayKey() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+async function renderDays() {
+  const { days = {} } = await chrome.storage.local.get('days')
+  const keys = [...new Set([todayKey(), ...Object.keys(days)])].sort().reverse()
+  if (!pick || !keys.includes(pick)) pick = keys[0]
+  const chips = document.getElementById('chips')
+  chips.innerHTML = keys.map((k, i) => `<button class="chip${k === pick ? ' on' : ''}" data-k="${k}">${dayLabel(k, i)}</button>`).join('')
+  chips.querySelectorAll('button').forEach(b => b.onclick = () => { pick = b.dataset.k; renderDays() })
+  const d = days[pick] || {}
+  const rows = Object.entries(d).map(([name, kinds]) => {
+    const parts = Object.entries(KIND).filter(([k]) => kinds[k]?.length)
+    return `<div class="drow"><b>${esc(name)}</b>${parts.map(([k, l]) => `<span class="num">${l} <b style="min-width:0">${kinds[k].length}</b></span>`).join('')}
+      <details><summary>ดูเลขออเดอร์</summary>${parts.map(([k, l]) => `${l}: ${kinds[k].map(esc).join(', ')}`).join('<br>')}</details></div>`
+  })
+  document.getElementById('day').innerHTML = rows.join('') || '<div class="drow" style="color:#a3a3a3">ยังไม่มีอะไรอัปเดต</div>'
+}
+chrome.storage.onChanged.addListener(renderDays)
+renderDays()
+
 document.getElementById('opt').onclick = () => chrome.runtime.openOptionsPage()
 document.getElementById('full').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('status.html?full=1') })
 document.getElementById('now').onclick = async (e) => {
