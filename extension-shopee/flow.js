@@ -65,7 +65,7 @@ async function flowKeepAlive() {
   try {
     const tab = await flowTab()
     await chrome.tabs.reload(tab.id); await waitLoaded(tab.id); await sleep(8000)
-    await flowEnsureLogin(tab.id)
+    if (!await flowEnsureLogin(tab.id)) chrome.alarms.create('flow-keep-retry', { delayInMinutes: 3 })   // หลุด → ลองใหม่ใน 3 นาที
   } catch (_) {} finally { flowBusy = false }
 }
 
@@ -136,4 +136,4 @@ async function runFlow() {
 }
 chrome.alarms.create('flow', { periodInMinutes: 1, delayInMinutes: 1 })
 chrome.alarms.create('flow-keep', { periodInMinutes: 20, delayInMinutes: 2 })
-chrome.alarms.onAlarm.addListener(a => { if (a.name === 'flow') runFlow(); else if (a.name === 'flow-keep') flowKeepAlive() })
+chrome.alarms.onAlarm.addListener(a => { if (a.name === 'flow') runFlow(); else if (a.name === 'flow-keep' || a.name === 'flow-keep-retry') flowKeepAlive() })
