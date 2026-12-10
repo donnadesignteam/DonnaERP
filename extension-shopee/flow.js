@@ -36,7 +36,7 @@ function flowFillLogin(user, pass) {   // รันในหน้าล็อ�
 }
 async function flowEnsureLogin(tabId) {
   const t = await chrome.tabs.get(tabId).catch(() => null)
-  if (!t || !isFlowLogin(t.url)) { chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false); return true }
+  if (!t || !isFlowLogin(t.url)) { chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false); await plat('FlowAccount', 'ok', 'ล็อกอินอยู่'); return true }
   const s = await chrome.storage.local.get(['flowUser', 'flowPass', 'flowLoginTry'])
   if (s.flowUser && s.flowPass && Date.now() - (s.flowLoginTry || 0) > 2 * 60_000) {
     await chrome.storage.local.set({ flowLoginTry: Date.now() })
@@ -45,7 +45,7 @@ async function flowEnsureLogin(tabId) {
       await sleep(3000)
       const u = (await chrome.tabs.get(tabId).catch(() => ({}))).url
       if (u && !isFlowLogin(u)) {
-        chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false)
+        chrome.notifications.clear('flow-login'); await loginAlert(await cfg(), 'FlowAccount', false); await plat('FlowAccount', 'ok', 'บอทล็อกอินใหม่ให้แล้ว')
         if (!/\/business\/quotations/.test(u)) { await chrome.tabs.update(tabId, { url: FLOW_HOME }); await waitLoaded(tabId) }
         await sleep(8000)
         return true
@@ -53,6 +53,7 @@ async function flowEnsureLogin(tabId) {
     }
   }
   await loginAlert(await cfg(), 'FlowAccount', true, s.flowUser && s.flowPass ? 'บอทลองล็อกอินเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน)' : 'ยังไม่ได้ใส่อีเมล/รหัส FlowAccount ในหน้าตั้งค่าบอท', 1)
+  await plat('FlowAccount', 'down', s.flowUser && s.flowPass ? 'หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน)' : 'หลุดล็อกอิน — ยังไม่ได้ใส่อีเมล/รหัสในหน้าตั้งค่า')
   notify('flow-login', 'FlowAccount หลุดล็อกอิน', s.flowUser && s.flowPass
     ? 'บอทลองล็อกอินเองแล้วไม่ผ่าน (อาจติดยืนยันตัวตน) — เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย'
     : 'เปิดแท็บ FlowAccount ที่ปักหมุดไว้แล้วล็อกอินให้หน่อย (หรือใส่อีเมล/รหัสในหน้าตั้งค่า บอทจะล็อกอินเอง)')
