@@ -4,6 +4,7 @@
 //   → ชี้ข้อความ → ปุ่ม … → "ตอบกลับ" → ใส่ข้อความในช่องพิมพ์ (textarea ใน shadow ของ <textarea-ex>) → ปุ่ม "ส่ง"
 // ข้อความแจ้งยกเลิกของใบนี้มีอยู่แล้ว (แอดมินแจ้งเอง/บอทเคยแจ้ง) → ไม่ส่งซ้ำ
 // หาโพสต์ต้นฉบับไม่เจอ → ส่งเป็นข้อความธรรมดา (ไม่ตอบกลับ)
+// plain = กลุ่มแอดมิน (10ธ.ค.69): ส่งข้อความธรรมดาเลย ไม่ตอบกลับโพสต์ (ยังค้นเลขออเดอร์กันส่งซ้ำ)
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 const vis = (e) => !!e && e.getBoundingClientRect().width > 0
 async function waitFor(fn, ms = 8000) {
@@ -20,7 +21,7 @@ function enter(el) {
   for (const type of ['keydown', 'keypress', 'keyup']) el.dispatchEvent(new KeyboardEvent(type, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }))
 }
 
-async function lineReply({ no, text, dry }) {
+async function lineReply({ no, text, dry, plain }) {
   const box = await waitFor(() => { const t = document.querySelector('textarea-ex'); return t && t.shadowRoot && t.shadowRoot.querySelector('textarea') }, 15000)
   if (!box) return { ok: false, err: 'ไม่เจอช่องพิมพ์ (หลุดล็อกอิน LINE OA หรือลิงก์ห้องแชทผิด)' }
 
@@ -35,7 +36,7 @@ async function lineReply({ no, text, dry }) {
 
   // 2) ไปที่โพสต์ต้นฉบับ แล้วกดตอบกลับ
   let replied = false
-  const orig = items.filter(a => a.innerText.includes(no) && !/ยกเลิก/.test(a.innerText)).pop()
+  const orig = plain ? null : items.filter(a => a.innerText.includes(no) && !/ยกเลิก/.test(a.innerText)).pop()
   if (orig) {
     orig.click()
     const b = await waitFor(() => [...document.querySelectorAll('.chat-body')].find(x => bubbleText(x).includes(no) && !/ยกเลิก/.test(bubbleText(x))), 8000)

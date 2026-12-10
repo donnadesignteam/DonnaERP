@@ -1,7 +1,7 @@
 // ทุก 15 นาที: เปิดแท็บ Seller Center (ปักหมุดไว้) วน 4 แท็บสถานะ → content.js อ่านออเดอร์ → ส่งเข้า donnaweb /api/shopee-sync
 const TABS = ['toship', 'shipping', 'completed', 'all']   // all = หาใบที่ "ยกเลิกแล้ว" (type=cancelled ของ Shopee คือหน้าคำขอยกเลิก ห้ามใช้)
 const ORDER_URL = (t) => `https://seller.shopee.co.th/portal/sale/order?type=${t}` + (t === 'toship' ? '&sort_by=ship_by_date_desc' : '')
-const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '' }
+const DEFAULTS = { server: 'https://donna-erp.vercel.app', key: '', dry: true, every: 15, tiktok: false, ttDry: true, lazada: false, lzDry: true, line: false, lineUrl: '', lineAdminUrls: '' }
 // TikTok Shop: วนแท็บเดียวกับ Shopee ต่อท้ายรอบ · โหมดทดลองแยกจาก Shopee (ttDry)
 const TT_TABS = ['to_ship', 'shipped', 'completed', 'cancellation']
 const TT_URL = (t) => `https://seller-th.tiktok.com/order?tab=${t}&selected_sort=6`
@@ -44,15 +44,24 @@ async function runLine(c, tab, msgs) {
   }
   let sent = 0, skip = 0
   const left = []
+  // กลุ่มหลัก = ตอบกลับโพสต์ออเดอร์ · กลุ่มแอดมิน (หน้าตั้งค่า ใส่ได้หลายลิงก์) = ส่งข้อความธรรมดา
+  const admins = String(c.lineAdminUrls || '').split(/[\s,]+/).filter(u => /^https:\/\/chat\.line\.biz\/.+\/chat\/./.test(u))
+  const targets = [{ url: c.lineUrl, plain: false }, ...admins.map(url => ({ url, plain: true }))]
   for (const n of lineQueue) {
-    await chrome.tabs.update(tab.id, { url: c.lineUrl })   // เปิดห้องใหม่ทุกใบ หน้าจะได้สะอาด
-    await waitLoaded(tab.id)
-    await sleep(5000)
-    const r = await chrome.tabs.sendMessage(tab.id, { type: 'line-reply', no: n.no, text: lineText(n) }).catch(e => ({ ok: false, err: String(e && e.message || e) }))
-    if (r && r.ok) { if (r.skipped) skip++; else { sent++; await logDay('LINE OA', { line: [n.no] }) } continue }
+    n.done = n.done || []
+    let fail = null
+    for (const tg of targets.filter(tg => !n.done.includes(tg.url))) {
+      await chrome.tabs.update(tab.id, { url: tg.url })   // เปิดห้องใหม่ทุกครั้ง หน้าจะได้สะอาด
+      await waitLoaded(tab.id)
+      await sleep(5000)
+      const r = await chrome.tabs.sendMessage(tab.id, { type: 'line-reply', no: n.no, text: lineText(n), plain: tg.plain }).catch(e => ({ ok: false, err: String(e && e.message || e) }))
+      if (r && r.ok) { n.done.push(tg.url); if (!tg.plain) { if (r.skipped) skip++; else { sent++; await logDay('LINE OA', { line: [n.no] }) } } }
+      else fail = `${tg.plain ? 'กลุ่มแอดมิน' : 'กลุ่มหลัก'}: ${(r && r.err) || 'ไม่ทราบสาเหตุ'}`
+    }
+    if (!fail) continue
     n.tries = (n.tries || 0) + 1
     if (n.tries < 3) left.push(n)
-    msgs.push(`LINE: แจ้งยกเลิก ${n.no} ไม่สำเร็จ (${(r && r.err) || 'ไม่ทราบสาเหตุ'})${n.tries < 3 ? ' จะลองใหม่รอบหน้า' : ' เลิกลองแล้ว'}`)
+    msgs.push(`LINE: แจ้งยกเลิก ${n.no} ไม่สำเร็จ (${fail})${n.tries < 3 ? ' จะลองใหม่รอบหน้า' : ' เลิกลองแล้ว'}`)
   }
   await chrome.storage.local.set({ lineQueue: left })
   if (sent || skip) msgs.push(`LINE: แจ้งยกเลิก ${sent} ใบ${skip ? ` · มีคนแจ้งแล้ว ${skip} ใบ` : ''}`)
