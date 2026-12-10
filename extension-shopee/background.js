@@ -35,7 +35,7 @@ async function runLine(c, tab, msgs) {
     const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
     if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false) }
     else {
-      await loginAlert(c, 'LINE OA', true, 'แจ้งยกเลิกเข้ากลุ่มไม่ได้ ต้องล็อกอิน chat.line.biz เอง')
+      await loginAlert(c, 'LINE OA', true, 'บอทเข้าเองไม่ได้ (ต้องใช้ OTP จากอีเมล) ล็อกอิน chat.line.biz ด้วยอีเมลร้าน+OTP · ระหว่างนี้แจ้งยกเลิกเข้ากลุ่มไม่ได้', 1)
       msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
       notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
     }
@@ -71,13 +71,13 @@ async function setStatus(patch) {
   await chrome.storage.local.set({ status: { ...status, ...patch, at: new Date().toISOString() } })
 }
 // แจ้งเตือน Telegram (ผ่าน donnaweb /api/bot-alert) — หลุดล็อกอินแล้วบอทเข้าเองไม่ได้ 2 รอบติด (~6 นาที) แจ้งครั้งเดียว · กลับเข้าได้แล้วแจ้งอีกครั้ง
-async function loginAlert(c, name, down, detail) {
+async function loginAlert(c, name, down, detail, need = 2) {
   const { loginState = {} } = await chrome.storage.local.get('loginState')
   const s = loginState[name] || { fails: 0, alerted: false }
   let text = ''
   if (down) {
     s.fails++
-    if (s.fails >= 2 && !s.alerted) { s.alerted = true; text = `⚠️ ${name} หลุดล็อกอิน — ${detail}
+    if (s.fails >= need && !s.alerted) { s.alerted = true; text = `⚠️ ${name} หลุดล็อกอิน — ${detail}
 เข้าไปล็อกอินที่คอมร้านให้หน่อย` }
   } else {
     if (s.alerted) text = `✅ ${name} กลับมาล็อกอินได้แล้ว`
