@@ -23,25 +23,38 @@ async function queueLine(notes) {
   for (const n of notes) if (!lineQueue.some(q => q.no === n.no)) lineQueue.push({ ...n, tries: 0 })
   await chrome.storage.local.set({ lineQueue })
 }
+let lineDown = false
 async function runLine(c, tab, msgs) {
   const { lineQueue = [] } = await chrome.storage.local.get('lineQueue')
   if (!c.line) return false
   if (!/^https:\/\/chat\.line\.biz\/.+\/chat\/./.test(c.lineUrl || '')) { msgs.push('LINE: ยังไม่ได้ใส่ลิงก์ห้องแชทกลุ่มในหน้าตั้งค่า'); return false }
-  // ไม่มีใบยกเลิก → แวะเปิดหน้าแชททุกรอบ กันหลุดล็อกอิน + เช็กว่ายังล็อกอินอยู่
-  if (!lineQueue.length) {
-    await chrome.tabs.update(tab.id, { url: c.lineUrl })
-    await waitLoaded(tab.id)
-    await sleep(5000)
-    const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
-    if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false); await plat('LINE OA', 'ok', 'ล็อกอินอยู่') }
-    else {
-      await loginAlert(c, 'LINE OA', true, 'บอทเข้าเองไม่ได้ (ต้องใช้ OTP จากอีเมล) ล็อกอิน chat.line.biz ด้วยอีเมลร้าน+OTP · ระหว่างนี้แจ้งยกเลิกเข้ากลุ่มไม่ได้', 1)
-      msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
-      await plat('LINE OA', 'down', 'หลุดล็อกอิน — ล็อกอินด้วยอีเมลร้าน + OTP จากอีเมล')
-      notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
+  // แวะเปิดหน้าแชททุกรอบ กันหลุดล็อกอิน + เช็กว่ายังล็อกอินอยู่ · หลุด → line-login.js กด "LINE account" → "เข้าสู่ระบบ" ให้เอง (ไลน์จำล็อกอินไว้)
+  // ‼️ หลุดล็อกอิน = ไม่แตะคิว (ไม่นับเป็นรอบพลาด) — กลับมาเข้าได้แล้วส่งที่ค้างครบ (เดิมพลาด 3 รอบตัดทิ้ง หลุดนานใบยกเลิกหาย 11ธ.ค.69)
+  const ping = async () => (await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null))?.ok
+  await chrome.tabs.update(tab.id, { url: c.lineUrl })
+  await waitLoaded(tab.id)
+  await sleep(5000)
+  let ok = await ping()
+  if (!ok) {   // รอบอทกดล็อกอิน (สูงสุด ~75 วิ) แล้วเปิดห้องใหม่
+    for (let i = 0; i < 25 && !ok; i++) {
+      await sleep(3000)
+      const u = (await chrome.tabs.get(tab.id).catch(() => ({}))).url || ''
+      if (/^https:\/\/chat\.line\.biz\//.test(u)) {
+        if (u !== c.lineUrl) { await chrome.tabs.update(tab.id, { url: c.lineUrl }); await waitLoaded(tab.id); await sleep(5000) }
+        ok = await ping()
+      }
     }
+  }
+  if (ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false); await plat('LINE OA', 'ok', lineQueue.length ? `ล็อกอินอยู่ · กำลังส่งแจ้งยกเลิก ${lineQueue.length} ใบ` : 'ล็อกอินอยู่') }
+  else {
+    lineDown = true
+    await loginAlert(c, 'LINE OA', true, `บอทกดเข้าเองไม่ผ่าน (อาจต้องใส่รหัส/OTP) ล็อกอิน chat.line.biz ให้หน่อย${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ จะส่งให้เมื่อเข้าได้` : ''}`, 1)
+    msgs.push(`LINE OA หลุดล็อกอิน — บอทกดเข้าเองไม่ผ่าน${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ (ไม่หาย ส่งให้เมื่อเข้าได้)` : ''}`)
+    await plat('LINE OA', 'down', `หลุดล็อกอิน — บอทกดเข้าเองไม่ผ่าน${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ` : ''}`)
+    notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (แจ้งยกเลิกที่ค้างจะส่งให้หลังเข้าได้)')
     return true
   }
+  if (!lineQueue.length) return true
   let sent = 0, skip = 0
   const left = []
   // กลุ่มหลัก = ตอบกลับโพสต์ออเดอร์ · กลุ่มแอดมิน (หน้าตั้งค่า ใส่ได้หลายลิงก์) = ส่งข้อความธรรมดา
@@ -290,10 +303,12 @@ async function runSync() {
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat(x.label, 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
+    lineDown = false
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
     if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
     // หลุดล็อกอิน → ลองรอบใหม่ใน 3 นาที (ไม่ต้องรอรอบปกติ 15 นาที) จนกว่าจะเข้าได้
+    if (lineDown) loggedOut = true
     if (loggedOut) { chrome.alarms.create('sync-retry', { delayInMinutes: 3 }); msgs.push('จะลองล็อกอินใหม่อีกใน 3 นาที') }
     badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
     await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })

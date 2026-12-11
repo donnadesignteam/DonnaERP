@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Donna Shopee Sync",
-  "version": "1.10.6",
+  "version": "1.10.7",
   "description": "ดึงออเดอร์ Shopee + TikTok Shop + Lazada เข้า donnaweb อัตโนมัติทุก 15 นาที + แจ้งยกเลิกเข้า LINE",
   "background": {
     "service_worker": "background.js"
@@ -17,6 +17,8 @@
     "https://seller-th.tiktok.com/*",
     "https://sellercenter.lazada.co.th/*",
     "https://chat.line.biz/*",
+    "https://account.line.biz/*",
+    "https://access.line.me/*",
     "https://donna-erp.vercel.app/*",
     "http://localhost:3000/*"
   ],
@@ -57,6 +59,16 @@
       ],
       "js": [
         "line.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://account.line.biz/*",
+        "https://access.line.me/*"
+      ],
+      "js": [
+        "line-login.js"
       ],
       "run_at": "document_idle"
     }
