@@ -42,6 +42,8 @@ async function runLine(c, tab, msgs) {
       if (/^https:\/\/chat\.line\.biz\//.test(u)) {
         if (u !== c.lineUrl) { await chrome.tabs.update(tab.id, { url: c.lineUrl }); await waitLoaded(tab.id); await sleep(5000) }
         ok = await ping()
+        // ค้างหน้าแชท (หลุดแต่ไม่เด้งไปหน้าล็อกอิน) → รีเฟรชให้เหมือนคนกด F5 จะเด้งไปหน้าล็อกอิน (user 12ธ.ค.69)
+        if (!ok && (i === 0 || i === 12)) { await chrome.tabs.reload(tab.id).catch(() => {}); await waitLoaded(tab.id); await sleep(3000) }
       }
     }
   }
