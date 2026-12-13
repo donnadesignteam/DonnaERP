@@ -1677,10 +1677,11 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   async function saveIncomeRows() {
     setPasteSaving(true)
     const now = new Date().toISOString()
-    const applied = new Map<string, { net_income: number; net_income_at: string | null }>()
+    const applied = new Map<string, { price: number; net_income: number; net_income_at: string | null }>()
     for (const r of incomeRows) {
       if (!r.matchedId) continue
-      const updates = { net_income: r.amount, net_income_at: toIsoDate(r.payoutDate) || null }
+      // ราคา Shopee = ยอดเงินสุทธิ (เงินเข้าร้าน) — ตรงกับที่บอทลงให้
+      const updates = { price: r.amount, net_income: r.amount, net_income_at: toIsoDate(r.payoutDate) || null }
       const { error: err } = await oeUpdate({ ...updates, updated_at: now }).eq('id', r.matchedId)
       if (err) { setPasteSaving(false); setError(`บันทึกยอดโอนไม่สำเร็จ: ${err.message}`); return }
       applied.set(r.matchedId, updates)
@@ -4379,7 +4380,7 @@ ${body}
                     <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: r.price ? 600 : 400, color: r.price ? 'var(--ink)' : 'var(--ink-4)' }}>
                       {r.price ? `${r.price.toLocaleString('th-TH')} ฿` : '-'}
                       {r.net_income != null && (
-                        <div title={`ยอดโอนจริงจากไฟล์รายรับ Shopee${r.net_income_at ? ` · โอนเมื่อ ${r.net_income_at}` : ''}`}
+                        <div title={`ยอดโอนจริง (เงินเข้าร้านหลังหักค่าธรรมเนียม)${r.net_income_at ? ` · โอนเมื่อ ${r.net_income_at}` : ''}`}
                           style={{ fontSize: 11, fontWeight: 600, color: '#5F7F5A' }}>รับจริง {r.net_income.toLocaleString('th-TH')} ฿</div>
                       )}
                     </td>
@@ -5368,6 +5369,9 @@ ${body}
               ) : (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ราคาสุทธิ (บาท)</label>
+                  {['Shopee', 'Tiktok', 'Lazada'].includes(modal.data.platform ?? '') && (
+                    <div style={{ fontSize: 11, color: 'var(--ink-3)', marginBottom: 5 }}>เว้นว่างได้ — บอทลงเงินเข้าร้านจริง (หลังหักค่าธรรมเนียม) ให้เอง</div>
+                  )}
                   <input type="number" step="0.01" value={modal.data.price ?? ''} onChange={e => set('price', e.target.value)}
                     style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
                 </div>

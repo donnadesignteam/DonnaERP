@@ -264,6 +264,8 @@ async function runSync() {
         await setStatus({ sample: rows.slice(0, 5), result: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat('Shopee', 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
       await maybeReport(c, tab, false)
+      const inc = await maybeIncome(c, tab, 'Shopee', c.dry).catch(e => 'Shopee รายรับสะดุด: ' + (e && e.message || e))
+      if (inc) msgs.push(inc)
     }
 
     // ── TikTok / Lazada (เปิดในหน้าตั้งค่า) ──
@@ -303,6 +305,8 @@ async function runSync() {
         await plat(x.label, 'ok', r.msg.replace(/^\w+:? ?/, ''))
         await queueLine(r.j.cancelNotes)
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
+        const inc = await maybeIncome(c, tab, x.platform, x.dry).catch(e => `${x.label} รายรับสะดุด: ` + (e && e.message || e))
+        if (inc) msgs.push(inc)
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat(x.label, 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
     lineDown = false
@@ -359,6 +363,40 @@ async function maybeReport(c, tab, force) {
   } catch (e) {
     await setReport('ส่งรายงานเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e))
   }
+}
+
+// รายรับรายออเดอร์ → ราคาในออเดอร์ = เงินเข้าร้านจริง (หลังหักค่าธรรมเนียม) แทนให้แอดมินกรอก — ทั้ง Shopee / TikTok / Lazada
+// แต่ละเจ้าชั่วโมงละครั้ง ย้อน 30 วัน · หลังอัปเดตใหม่: ย้อนหลังทีละ 60 วันทุกรอบ (15 นาที) จนครบ 400 วัน แล้วค่อยเป็นรายชั่วโมง
+const INCOME_EVERY_MIN = 60, INCOME_BACK_DAYS = 400, INCOME_STEP = 60
+const INCOME_HOME = { Shopee: () => ORDER_URL(TABS[0]), Tiktok: () => TT_URL(TT_TABS[0]), Lazada: () => LZ_URL(LZ_TABS[0]) }
+const INCOME_HOST = { Shopee: /seller\.shopee\.co\.th/, Tiktok: /seller-th\.tiktok\.com/, Lazada: /sellercenter\.lazada\.co\.th/ }
+async function maybeIncome(c, tab, platform, dry) {
+  const kLast = 'incomeLast_' + platform, kBack = 'incomeBack_' + platform
+  const st = await chrome.storage.local.get([kLast, kBack])
+  const back = st[kBack] || 0   // ย้อนหลังไปแล้วกี่วัน
+  const filling = back < INCOME_BACK_DAYS
+  if (!filling && Date.now() - (st[kLast] || 0) < INCOME_EVERY_MIN * 60_000) return ''
+  const from = filling ? back : 0, to = filling ? Math.min(INCOME_BACK_DAYS, back + INCOME_STEP) : 30
+  const cur = (await chrome.tabs.get(tab.id)).url || ''
+  if (!INCOME_HOST[platform].test(cur) || /login|signin|register/i.test(cur)) {
+    await chrome.tabs.update(tab.id, { url: INCOME_HOME[platform]() }); await waitLoaded(tab.id); await sleep(8000)
+  }
+  const got = await chrome.tabs.sendMessage(tab.id, { type: 'income', from, to }).catch(e => ({ error: String(e && e.message || e) }))
+  if (!got || got.error) return `${platform} รายรับ: ${(got && got.error) || 'ไม่ตอบ'}`
+  const rows = got.rows || []
+  let priced = 0, netted = 0
+  for (let i = 0; i < rows.length; i += 300) {
+    const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
+      body: JSON.stringify({ income: rows.slice(i, i + 300), platform, dry: !!dry }),
+    })
+    const j = await res.json().catch(() => ({}))
+    if (!res.ok) return `${platform} รายรับ: ส่งเข้า donnaweb ไม่สำเร็จ ${j.error || res.status}`
+    priced += j.priced || 0; netted += j.netted || 0
+  }
+  if (!dry) await chrome.storage.local.set({ [kLast]: Date.now(), ...(filling ? { [kBack]: to } : {}) })
+  return `${platform} รายรับ${dry ? ' [ทดลอง]' : ''} (${filling ? `ย้อนหลัง ${from}–${to}` : `${to}`} วัน): อ่าน ${rows.length} · แก้ราคา ${priced} · ยอดโอนแล้ว ${netted}`
 }
 
 chrome.runtime.onMessage.addListener((m, sender, reply) => {

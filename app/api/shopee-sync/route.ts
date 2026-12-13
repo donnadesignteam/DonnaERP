@@ -110,12 +110,59 @@ async function logStatus(id: string, status: string, now: string, bot: string) {
   await supabase.from('order_entries').update({ status_history: [...prev, { status, at: now, by: bot }] }).eq('id', id)
 }
 
+// รายรับรายออเดอร์ (บอทอ่านจากหน้าการเงินของ Shopee / TikTok / Lazada) → ราคาในออเดอร์ = เงินเข้าร้านจริงหลังหักค่าธรรมเนียม
+//   released (โอนแล้ว) → price + net_income + net_income_at = ยอดจริง (เขียนทับเสมอถ้าต่าง)
+//   ยังไม่โอน → price = ยอดประมาณ (ใบที่ยังไม่มี net_income เท่านั้น)
+// ไม่แตะ admin_name/actor (เจ้าของโบนัสคงเดิม)
+type IncomeRow = { orderNumber: string; amount: number; released: boolean; at?: string }
+async function applyIncome(input: IncomeRow[], dry: boolean, platform: typeof PLATFORMS[number]) {
+  const byNo = new Map<string, IncomeRow>()
+  for (const r of input) {
+    const no = String(r?.orderNumber ?? '').trim()
+    const amount = Number(r?.amount)
+    if (!/^[0-9A-Z]{10,20}$/.test(no) || !isFinite(amount) || amount <= 0) continue
+    const had = byNo.get(no)
+    if (!had || (r.released && !had.released)) byNo.set(no, { orderNumber: no, amount: Math.round(amount * 100) / 100, released: !!r.released, at: ymd(r.at) ?? undefined })
+  }
+  const nos = [...byNo.keys()]
+  type Ex = { id: string; order_number: string; price: number | null; net_income: number | null; net_income_at: string | null }
+  const ex: Ex[] = []
+  for (let i = 0; i < nos.length; i += 200) {
+    const { data, error } = await supabase.from('order_entries')
+      .select('id, order_number, price, net_income, net_income_at')
+      .eq('platform', platform).in('order_number', nos.slice(i, i + 200))
+    if (error) return NextResponse.json({ error: `อ่านฐานข้อมูลไม่สำเร็จ: ${error.message}` }, { status: 500 })
+    ex.push(...((data ?? []) as Ex[]))
+  }
+  const jobs: { id: string; patch: Record<string, unknown>; net: boolean }[] = []
+  for (const e of ex) {
+    const r = byNo.get(e.order_number)!
+    const price = e.price == null ? null : Number(e.price)
+    if (r.released) {
+      const net = e.net_income == null ? null : Number(e.net_income)
+      if (price === r.amount && net === r.amount && (e.net_income_at ?? null) === (r.at ?? e.net_income_at ?? null)) continue
+      jobs.push({ id: e.id, net: net !== r.amount, patch: { price: r.amount, net_income: r.amount, net_income_at: r.at ?? e.net_income_at ?? null } })
+    } else if (e.net_income == null && price !== r.amount) {
+      jobs.push({ id: e.id, net: false, patch: { price: r.amount } })
+    }
+  }
+  let failed = 0
+  if (!dry) {
+    for (let i = 0; i < jobs.length; i += 25) {
+      const res = await Promise.all(jobs.slice(i, i + 25).map(j => supabase.from('order_entries').update({ ...j.patch, actor_code: null, actor_name: `บอท ${platform}` }).eq('id', j.id)))
+      failed += res.filter(x => x.error).length
+    }
+  }
+  return NextResponse.json({ ok: true, dry, seen: nos.length, matched: ex.length, priced: jobs.length, netted: jobs.filter(j => j.net).length, failed })
+}
+
 export async function POST(req: NextRequest) {
   const key = process.env.SHOPEE_SYNC_KEY
   if (!key || key.length < 16 || req.headers.get('x-sync-key') !== key) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
-  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean; platform?: string } | null
+  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean; platform?: string; income?: IncomeRow[] } | null
+  if (Array.isArray(body?.income)) return applyIncome(body!.income, !!body?.dry, PLATFORMS.find(p => p === body?.platform) ?? 'Shopee')
   // แพลตฟอร์มที่บอทดึงมา (ไม่ส่ง = Shopee แบบเดิม) → ช่อง platform + ชื่อผู้แก้ "บอท Tiktok"
   const platform = PLATFORMS.find(p => p === body?.platform) ?? 'Shopee'
   const BOT = `บอท ${platform}`
