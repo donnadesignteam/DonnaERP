@@ -11,7 +11,7 @@ import { useResync, resyncOnReconnect } from '@/lib/useResync'
 import { changedOnly } from '@/lib/changedOnly'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
-import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, emptyItem as emptyRawItem } from '@/lib/itemFormat'
+import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, fixHalfCm, emptyItem as emptyRawItem } from '@/lib/itemFormat'
 import { railLink } from '@/lib/rail'
 import { installSerial, formatSerial, matchSerial } from '@/lib/serialNo'
 import { buildCustomerBook } from '@/lib/customerBook'
@@ -5620,7 +5620,7 @@ ${body}
                 ยกเลิก
               </button>
               <button onClick={async () => {
-                const newItems = itemsModal.items.length > 0 ? itemsModal.items : null
+                const newItems = itemsModal.items.length > 0 ? itemsModal.items.map(it => ({ ...it, width: fixHalfCm(it.width), height: fixHalfCm(it.height) })) : null
                 const now = new Date().toISOString()
                 // สั่งนอกในรายการ → ลงคอลัมน์สั่งนอกของออเดอร์ + ประทับเวลาเมื่อข้อความเปลี่ยน
                 const itemsOut = itemsOutsourceText(itemsModal.items)

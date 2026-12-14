@@ -435,6 +435,7 @@ export function fillItemDefaults(it: RawItem): RawItem {
   else delete out.price
   if (out.floors == null) out.floors = null
   for (const k of ITEM_EMPTY_FIELDS) if (out[k] == null) out[k] = ''
+  out.width = fixHalfCm(out.width); out.height = fixHalfCm(out.height)
   const nameRaw = String(out.type ?? '')
   // จำนวนชั้นที่ AI ติดมาในชื่อ ("รางตาไก่ 2 ชั้น") → ย้ายลง floors ก่อนกวาดชื่อ ไม่ให้หาย
   const floorsInName = nameRaw.match(/(\d+)\s*ชั้น/)
@@ -582,8 +583,15 @@ const sizeFixed = (v: number | string | undefined, n: number): string => {
   return n.toFixed(dec >= 3 ? 3 : 2)
 }
 
+// ขนาดครึ่งเซนที่ร้านเขียนจุดสองจุด: "3.73.5" = 3.735 ม. · "1.98.5" = 1.985 ม. (Number() อ่านไม่ได้ → ขนาดหาย)
+export const fixHalfCm = <T,>(v: T): T | number => {
+  const m = typeof v === 'string' ? v.trim().match(/^(\d+)\.(\d{2})\.(\d)$/) : null
+  return m ? Number(`${m[1]}.${m[2]}${m[3]}`) : v
+}
+
 // ความกว้างอาจเป็น "1.69+0.49" (รางต่อโค้ง) ต้องเก็บทั้งสองค่าไว้
 export const widthText = (w?: number | string): string => {
+  w = fixHalfCm(w)
   const raw = typeof w === 'string' ? w.trim() : ''
   if (raw.includes('+')) return raw
   const n = Number(w)
@@ -592,6 +600,7 @@ export const widthText = (w?: number | string): string => {
 
 // ความสูงอาจเป็น "ซ2.845*ข3.345" (หน้าต่างสูงซ้าย-ขวาไม่เท่า) ต้องเก็บทั้งสองค่าไว้
 export const heightText = (h?: number | string): string => {
+  h = fixHalfCm(h)
   const raw = typeof h === 'string' ? h.trim() : ''
   if (raw && /[^\d.]/.test(raw)) return raw
   const n = Number(h)
