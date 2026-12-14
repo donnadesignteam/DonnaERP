@@ -174,8 +174,14 @@ async function waitLeaveLogin(tabId, ms = 60000) {
 }
 
 // ส่งแถวที่อ่านได้เข้า donnaweb → คืนข้อความสรุป
+// เน็ตร้านสะดุดแวบเดียว (Failed to fetch) → ลองใหม่ 3 ครั้ง ห่าง 10 วิ ไม่ต้องรอรอบหน้า
+async function fetchRetry(url, opt) {
+  for (let i = 0; ; i++) {
+    try { return await fetch(url, opt) } catch (e) { if (i >= 3) throw e; await sleep(10000) }
+  }
+}
 async function postRows(c, platform, rows, dry) {
-  const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+  const res = await fetchRetry(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
     body: JSON.stringify({ rows, dry: !!dry, platform }),
@@ -396,7 +402,7 @@ async function maybeIncome(c, tab, platform, dry) {
   const rows = got.rows || []
   let priced = 0, netted = 0
   for (let i = 0; i < rows.length; i += 300) {
-    const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+    const res = await fetchRetry(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
       body: JSON.stringify({ income: rows.slice(i, i + 300), platform, dry: !!dry }),
