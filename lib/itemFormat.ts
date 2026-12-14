@@ -580,7 +580,10 @@ export function splitHookType(railHead: string): [string, string] {
 // ทศนิยมตามที่ลูกค้าลงมา: ปกติ 2 ตำแหน่ง แต่ถ้าลงมา 3 ตำแหน่ง (เช่น 2.845) เก็บ 3 ตำแหน่งเลย
 const sizeFixed = (v: number | string | undefined, n: number): string => {
   const dec = (String(v ?? '').trim().split('.')[1] || '').length
-  return n.toFixed(dec >= 3 ? 3 : 2)
+  if (dec < 3) return n.toFixed(2)
+  // เลขตัวที่ 3 = ครึ่งเซน → โชว์แบบที่ร้านเขียน 3.735 → "3.73.5"
+  const t = n.toFixed(3)
+  return `${t.slice(0, -1)}.${t.slice(-1)}`
 }
 
 // ขนาดครึ่งเซนที่ร้านเขียนจุดสองจุด: "3.73.5" = 3.735 ม. · "1.98.5" = 1.985 ม. (Number() อ่านไม่ได้ → ขนาดหาย)
