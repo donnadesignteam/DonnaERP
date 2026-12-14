@@ -193,7 +193,11 @@ async function collect(tab, urls, waitMs) {
     await chrome.tabs.update(tab.id, { url })
     await waitLoaded(tab.id)
     await sleep(ms)
-    if (sawLogin) return null
+    // หน้าล็อกอินแวบเดียว (Shopee เด้งผ่าน accounts. ต่ออายุล็อกอินแล้วกลับเอง) ไม่นับว่าหลุด — ดูว่าแท็บยังค้างหน้าล็อกอินจริงไหม
+    if (sawLogin) {
+      const t = await chrome.tabs.get(tab.id).catch(() => null)
+      if (t && !/signin|login|accounts\./i.test(t.url || '')) sawLogin = false; else return null
+    }
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
     if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
       for (let p = 0; p < 15; p++) {
@@ -409,7 +413,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       chrome.storage.local.set({ raws: Object.fromEntries(keep) })
     })
   } else if (m.type === 'login-page') {
-    sawLogin = true
+    // นับเฉพาะแท็บบอท — แท็บอื่นที่คนในร้านเปิด (Shopee/TikTok/Lazada) ไปหน้าล็อกอิน ไม่เกี่ยว
+    chrome.storage.local.get('tabId').then(({ tabId }) => { if (!tabId || sender.tab?.id === tabId) sawLogin = true })
   } else if (m.type === 'sync-now') {
     runSync(); reply({ ok: true })
   } else if (m.type === 'report-file') {
