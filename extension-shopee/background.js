@@ -236,6 +236,8 @@ async function fillTtNames(c, tab, rows) {
 async function runSync() {
   if (running) return
   running = true
+  const incomeJobs = []
+  const alive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000)   // กัน Chrome ปิด service worker ระหว่างรอนาน
   chrome.storage.local.set({ syncRunning: Date.now() })
   const msgs = []
   let bad = false, dryAny = false, total = 0, loggedOut = false
@@ -268,8 +270,7 @@ async function runSync() {
         await setStatus({ sample: rows.slice(0, 5), result: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat('Shopee', 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
       await maybeReport(c, tab, false)
-      const inc = await maybeIncome(c, tab, 'Shopee', c.dry).catch(e => 'Shopee รายรับสะดุด: ' + (e && e.message || e))
-      if (inc) msgs.push(inc)
+      incomeJobs.push(['Shopee', c.dry])
     }
 
     // ── TikTok / Lazada (เปิดในหน้าตั้งค่า) ──
@@ -309,13 +310,18 @@ async function runSync() {
         await plat(x.label, 'ok', r.msg.replace(/^\w+:? ?/, ''))
         await queueLine(r.j.cancelNotes)
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
-        const inc = await maybeIncome(c, tab, x.platform, x.dry).catch(e => `${x.label} รายรับสะดุด: ` + (e && e.message || e))
-        if (inc) msgs.push(inc)
+        incomeJobs.push([x.platform, x.dry])
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat(x.label, 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
     lineDown = false
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
-    if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
+    // รายรับทำท้ายสุด — เดิมทำกลางรอบ ย้อนหลังนานจน Chrome ปิดบอทกลางทาง TikTok/Lazada/LINE ไม่ได้ทำ (14ธ.ค.69)
+    await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') + '\nกำลังอ่านรายรับ…' })
+    for (const [pf, dry] of incomeJobs) {
+      const inc = await maybeIncome(c, tab, pf, dry).catch(e => `${pf} รายรับสะดุด: ` + (e && e.message || e))
+      if (inc) msgs.push(inc)
+    }
+    if (extra.some(x => x.on) || lined || incomeJobs.length) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
     // หลุดล็อกอิน → ลองรอบใหม่ใน 3 นาที (ไม่ต้องรอรอบปกติ 15 นาที) จนกว่าจะเข้าได้
     if (lineDown) loggedOut = true
@@ -326,7 +332,7 @@ async function runSync() {
     badge('ERR', '#dc2626')
     await setStatus({ ok: false, msg: 'บอทสะดุด: ' + (e && e.message || e) })
   } finally {
-    running = false
+    running = false; clearInterval(alive)
     chrome.storage.local.remove('syncRunning')
   }
 }
@@ -371,7 +377,7 @@ async function maybeReport(c, tab, force) {
 
 // รายรับรายออเดอร์ → ราคาในออเดอร์ = เงินเข้าร้านจริง (หลังหักค่าธรรมเนียม) แทนให้แอดมินกรอก — ทั้ง Shopee / TikTok / Lazada
 // แต่ละเจ้าชั่วโมงละครั้ง ย้อน 30 วัน · หลังอัปเดตใหม่: ย้อนหลังทีละ 60 วันทุกรอบ (15 นาที) จนครบ 400 วัน แล้วค่อยเป็นรายชั่วโมง
-const INCOME_EVERY_MIN = 60, INCOME_BACK_DAYS = 400, INCOME_STEP = 60
+const INCOME_EVERY_MIN = 60, INCOME_BACK_DAYS = 400, INCOME_STEP = 20
 const INCOME_HOME = { Shopee: () => ORDER_URL(TABS[0]), Tiktok: () => TT_URL(TT_TABS[0]), Lazada: () => LZ_URL(LZ_TABS[0]) }
 const INCOME_HOST = { Shopee: /seller\.shopee\.co\.th/, Tiktok: /seller-th\.tiktok\.com/, Lazada: /sellercenter\.lazada\.co\.th/ }
 async function maybeIncome(c, tab, platform, dry) {

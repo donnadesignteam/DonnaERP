@@ -316,7 +316,7 @@ async function ttReveal(nos) {
 function pageIncome(from, to) {
   const id = Math.random().toString(36).slice(2)
   return new Promise((resolve) => {
-    const t = setTimeout(() => { window.removeEventListener('message', on); resolve({ error: 'รออ่านรายรับนานเกิน 8 นาที' }) }, 8 * 60_000)
+    const t = setTimeout(() => { window.removeEventListener('message', on); resolve({ error: 'รออ่านรายรับนานเกิน 4 นาที' }) }, 4 * 60_000)
     function on(e) {
       if (e.source !== window || !e.data || e.data.__donnaIncome !== 2 || e.data.id !== id) return
       clearTimeout(t); window.removeEventListener('message', on)
