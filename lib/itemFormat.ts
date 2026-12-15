@@ -435,6 +435,7 @@ export function fillItemDefaults(it: RawItem): RawItem {
   else delete out.price
   if (out.floors == null) out.floors = null
   for (const k of ITEM_EMPTY_FIELDS) if (out[k] == null) out[k] = ''
+  out.width = fixHalfCm(out.width); out.height = fixHalfCm(out.height)
   const nameRaw = String(out.type ?? '')
   // จำนวนชั้นที่ AI ติดมาในชื่อ ("รางตาไก่ 2 ชั้น") → ย้ายลง floors ก่อนกวาดชื่อ ไม่ให้หาย
   const floorsInName = nameRaw.match(/(\d+)\s*ชั้น/)
@@ -579,11 +580,21 @@ export function splitHookType(railHead: string): [string, string] {
 // ทศนิยมตามที่ลูกค้าลงมา: ปกติ 2 ตำแหน่ง แต่ถ้าลงมา 3 ตำแหน่ง (เช่น 2.845) เก็บ 3 ตำแหน่งเลย
 const sizeFixed = (v: number | string | undefined, n: number): string => {
   const dec = (String(v ?? '').trim().split('.')[1] || '').length
-  return n.toFixed(dec >= 3 ? 3 : 2)
+  if (dec < 3) return n.toFixed(2)
+  // เลขตัวที่ 3 = ครึ่งเซน → โชว์แบบที่ร้านเขียน 3.735 → "3.73.5"
+  const t = n.toFixed(3)
+  return `${t.slice(0, -1)}.${t.slice(-1)}`
+}
+
+// ขนาดครึ่งเซนที่ร้านเขียนจุดสองจุด: "3.73.5" = 3.735 ม. · "1.98.5" = 1.985 ม. (Number() อ่านไม่ได้ → ขนาดหาย)
+export const fixHalfCm = <T,>(v: T): T | number => {
+  const m = typeof v === 'string' ? v.trim().match(/^(\d+)\.(\d{2})\.(\d)$/) : null
+  return m ? Number(`${m[1]}.${m[2]}${m[3]}`) : v
 }
 
 // ความกว้างอาจเป็น "1.69+0.49" (รางต่อโค้ง) ต้องเก็บทั้งสองค่าไว้
 export const widthText = (w?: number | string): string => {
+  w = fixHalfCm(w)
   const raw = typeof w === 'string' ? w.trim() : ''
   if (raw.includes('+')) return raw
   const n = Number(w)
@@ -592,6 +603,7 @@ export const widthText = (w?: number | string): string => {
 
 // ความสูงอาจเป็น "ซ2.845*ข3.345" (หน้าต่างสูงซ้าย-ขวาไม่เท่า) ต้องเก็บทั้งสองค่าไว้
 export const heightText = (h?: number | string): string => {
+  h = fixHalfCm(h)
   const raw = typeof h === 'string' ? h.trim() : ''
   if (raw && /[^\d.]/.test(raw)) return raw
   const n = Number(h)

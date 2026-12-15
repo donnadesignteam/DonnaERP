@@ -23,25 +23,40 @@ async function queueLine(notes) {
   for (const n of notes) if (!lineQueue.some(q => q.no === n.no)) lineQueue.push({ ...n, tries: 0 })
   await chrome.storage.local.set({ lineQueue })
 }
+let lineDown = false
 async function runLine(c, tab, msgs) {
   const { lineQueue = [] } = await chrome.storage.local.get('lineQueue')
   if (!c.line) return false
   if (!/^https:\/\/chat\.line\.biz\/.+\/chat\/./.test(c.lineUrl || '')) { msgs.push('LINE: ยังไม่ได้ใส่ลิงก์ห้องแชทกลุ่มในหน้าตั้งค่า'); return false }
-  // ไม่มีใบยกเลิก → แวะเปิดหน้าแชททุกรอบ กันหลุดล็อกอิน + เช็กว่ายังล็อกอินอยู่
-  if (!lineQueue.length) {
-    await chrome.tabs.update(tab.id, { url: c.lineUrl })
-    await waitLoaded(tab.id)
-    await sleep(5000)
-    const p = await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null)
-    if (p && p.ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false); await plat('LINE OA', 'ok', 'ล็อกอินอยู่') }
-    else {
-      await loginAlert(c, 'LINE OA', true, 'บอทเข้าเองไม่ได้ (ต้องใช้ OTP จากอีเมล) ล็อกอิน chat.line.biz ด้วยอีเมลร้าน+OTP · ระหว่างนี้แจ้งยกเลิกเข้ากลุ่มไม่ได้', 1)
-      msgs.push('LINE OA หลุดล็อกอิน — ต้องให้คนล็อกอิน chat.line.biz เอง')
-      await plat('LINE OA', 'down', 'หลุดล็อกอิน — ล็อกอินด้วยอีเมลร้าน + OTP จากอีเมล')
-      notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (ไม่งั้นแจ้งยกเลิกเข้ากลุ่มไม่ได้)')
+  // แวะเปิดหน้าแชททุกรอบ กันหลุดล็อกอิน + เช็กว่ายังล็อกอินอยู่ · หลุด → line-login.js กด "LINE account" → "เข้าสู่ระบบ" ให้เอง (ไลน์จำล็อกอินไว้)
+  // ‼️ หลุดล็อกอิน = ไม่แตะคิว (ไม่นับเป็นรอบพลาด) — กลับมาเข้าได้แล้วส่งที่ค้างครบ (เดิมพลาด 3 รอบตัดทิ้ง หลุดนานใบยกเลิกหาย 11ธ.ค.69)
+  const ping = async () => (await chrome.tabs.sendMessage(tab.id, { type: 'line-ping' }).catch(() => null))?.ok
+  await chrome.tabs.update(tab.id, { url: c.lineUrl })
+  await waitLoaded(tab.id)
+  await sleep(5000)
+  let ok = await ping()
+  if (!ok) {   // รอบอทกดล็อกอิน (สูงสุด ~75 วิ) แล้วเปิดห้องใหม่
+    for (let i = 0; i < 25 && !ok; i++) {
+      await sleep(3000)
+      const u = (await chrome.tabs.get(tab.id).catch(() => ({}))).url || ''
+      if (/^https:\/\/chat\.line\.biz\//.test(u)) {
+        if (u !== c.lineUrl) { await chrome.tabs.update(tab.id, { url: c.lineUrl }); await waitLoaded(tab.id); await sleep(5000) }
+        ok = await ping()
+        // ค้างหน้าแชท (หลุดแต่ไม่เด้งไปหน้าล็อกอิน) → รีเฟรชให้เหมือนคนกด F5 จะเด้งไปหน้าล็อกอิน (user 12ธ.ค.69)
+        if (!ok && (i === 0 || i === 12)) { await chrome.tabs.reload(tab.id).catch(() => {}); await waitLoaded(tab.id); await sleep(3000) }
+      }
     }
+  }
+  if (ok) { chrome.notifications.clear('line-login'); await loginAlert(c, 'LINE OA', false); await plat('LINE OA', 'ok', lineQueue.length ? `ล็อกอินอยู่ · กำลังส่งแจ้งยกเลิก ${lineQueue.length} ใบ` : 'ล็อกอินอยู่') }
+  else {
+    lineDown = true
+    await loginAlert(c, 'LINE OA', true, `บอทกดเข้าเองไม่ผ่าน (อาจต้องใส่รหัส/OTP) ล็อกอิน chat.line.biz ให้หน่อย${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ จะส่งให้เมื่อเข้าได้` : ''}`, 1)
+    msgs.push(`LINE OA หลุดล็อกอิน — บอทกดเข้าเองไม่ผ่าน${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ (ไม่หาย ส่งให้เมื่อเข้าได้)` : ''}`)
+    await plat('LINE OA', 'down', `หลุดล็อกอิน — บอทกดเข้าเองไม่ผ่าน${lineQueue.length ? ` · ค้างแจ้งยกเลิก ${lineQueue.length} ใบ` : ''}`)
+    notify('line-login', 'LINE OA หลุดล็อกอิน', 'เปิดแท็บที่ปักหมุดไว้ ไปที่ chat.line.biz แล้วล็อกอินให้หน่อย (แจ้งยกเลิกที่ค้างจะส่งให้หลังเข้าได้)')
     return true
   }
+  if (!lineQueue.length) return true
   let sent = 0, skip = 0
   const left = []
   // กลุ่มหลัก = ตอบกลับโพสต์ออเดอร์ · กลุ่มแอดมิน (หน้าตั้งค่า ใส่ได้หลายลิงก์) = ส่งข้อความธรรมดา
@@ -159,8 +174,14 @@ async function waitLeaveLogin(tabId, ms = 60000) {
 }
 
 // ส่งแถวที่อ่านได้เข้า donnaweb → คืนข้อความสรุป
+// เน็ตร้านสะดุดแวบเดียว (Failed to fetch) → ลองใหม่ 3 ครั้ง ห่าง 10 วิ ไม่ต้องรอรอบหน้า
+async function fetchRetry(url, opt) {
+  for (let i = 0; ; i++) {
+    try { return await fetch(url, opt) } catch (e) { if (i >= 3) throw e; await sleep(10000) }
+  }
+}
 async function postRows(c, platform, rows, dry) {
-  const res = await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+  const res = await fetchRetry(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
     body: JSON.stringify({ rows, dry: !!dry, platform }),
@@ -178,7 +199,11 @@ async function collect(tab, urls, waitMs) {
     await chrome.tabs.update(tab.id, { url })
     await waitLoaded(tab.id)
     await sleep(ms)
-    if (sawLogin) return null
+    // หน้าล็อกอินแวบเดียว (Shopee เด้งผ่าน accounts. ต่ออายุล็อกอินแล้วกลับเอง) ไม่นับว่าหลุด — ดูว่าแท็บยังค้างหน้าล็อกอินจริงไหม
+    if (sawLogin) {
+      const t = await chrome.tabs.get(tab.id).catch(() => null)
+      if (t && !/signin|login|accounts\./i.test(t.url || '')) sawLogin = false; else return null
+    }
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
     if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
       for (let p = 0; p < 15; p++) {
@@ -217,6 +242,8 @@ async function fillTtNames(c, tab, rows) {
 async function runSync() {
   if (running) return
   running = true
+  const incomeJobs = []
+  const alive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000)   // กัน Chrome ปิด service worker ระหว่างรอนาน
   chrome.storage.local.set({ syncRunning: Date.now() })
   const msgs = []
   let bad = false, dryAny = false, total = 0, loggedOut = false
@@ -252,6 +279,7 @@ async function runSync() {
         await setStatus({ sample: rows.slice(0, 5), result: r.j })
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat('Shopee', 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
       await maybeReport(c, tab, false)
+      incomeJobs.push(['Shopee', c.dry])
     }
 
     // ── TikTok / Lazada (เปิดในหน้าตั้งค่า) ──
@@ -291,12 +319,21 @@ async function runSync() {
         await plat(x.label, 'ok', r.msg.replace(/^\w+:? ?/, ''))
         await queueLine(r.j.cancelNotes)
         await setStatus({ [`sample_${x.platform}`]: got.slice(0, 5), [`result_${x.platform}`]: r.j })
+        incomeJobs.push([x.platform, x.dry])
       } catch (e) { bad = true; msgs.push('ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)); await plat(x.label, 'warn', 'ส่งเข้า donnaweb ไม่สำเร็จ: ' + (e && e.message || e)) }
     }
+    lineDown = false
     const lined = await runLine(c, tab, msgs).catch(e => { msgs.push('LINE สะดุด: ' + (e && e.message || e)); return true })
-    if (extra.some(x => x.on) || lined) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
+    // รายรับทำท้ายสุด — เดิมทำกลางรอบ ย้อนหลังนานจน Chrome ปิดบอทกลางทาง TikTok/Lazada/LINE ไม่ได้ทำ (14ธ.ค.69)
+    await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') + '\nกำลังอ่านรายรับ…' })
+    for (const [pf, dry] of incomeJobs) {
+      const inc = await maybeIncome(c, tab, pf, dry).catch(e => `${pf} รายรับสะดุด: ` + (e && e.message || e))
+      if (inc) msgs.push(inc)
+    }
+    if (extra.some(x => x.on) || lined || incomeJobs.length) await chrome.tabs.update(tab.id, { url: ORDER_URL(TABS[0]) })   // กลับหน้า Shopee ไว้
 
     // หลุดล็อกอิน → ลองรอบใหม่ใน 3 นาที (ไม่ต้องรอรอบปกติ 15 นาที) จนกว่าจะเข้าได้
+    if (lineDown) loggedOut = true
     if (loggedOut) { chrome.alarms.create('sync-retry', { delayInMinutes: 3 }); msgs.push('จะลองล็อกอินใหม่อีกใน 3 นาที') }
     badge(bad ? 'ERR' : (dryAny ? 'ทด' : (total ? String(total) : '')), bad ? '#dc2626' : (dryAny ? '#6b7280' : '#16a34a'))
     await setStatus({ ok: !bad, dry: dryAny, msg: msgs.join('\n') })
@@ -304,7 +341,7 @@ async function runSync() {
     badge('ERR', '#dc2626')
     await setStatus({ ok: false, msg: 'บอทสะดุด: ' + (e && e.message || e) })
   } finally {
-    running = false
+    running = false; clearInterval(alive)
     chrome.storage.local.remove('syncRunning')
   }
 }
@@ -347,6 +384,40 @@ async function maybeReport(c, tab, force) {
   }
 }
 
+// รายรับรายออเดอร์ → ราคาในออเดอร์ = เงินเข้าร้านจริง (หลังหักค่าธรรมเนียม) แทนให้แอดมินกรอก — ทั้ง Shopee / TikTok / Lazada
+// แต่ละเจ้าชั่วโมงละครั้ง ย้อน 30 วัน · หลังอัปเดตใหม่: ย้อนหลังทีละ 60 วันทุกรอบ (15 นาที) จนครบ 400 วัน แล้วค่อยเป็นรายชั่วโมง
+const INCOME_EVERY_MIN = 60, INCOME_BACK_DAYS = 400, INCOME_STEP = 20
+const INCOME_HOME = { Shopee: () => ORDER_URL(TABS[0]), Tiktok: () => TT_URL(TT_TABS[0]), Lazada: () => LZ_URL(LZ_TABS[0]) }
+const INCOME_HOST = { Shopee: /seller\.shopee\.co\.th/, Tiktok: /seller-th\.tiktok\.com/, Lazada: /sellercenter\.lazada\.co\.th/ }
+async function maybeIncome(c, tab, platform, dry) {
+  const kLast = 'incomeLast_' + platform, kBack = 'incomeBack_' + platform
+  const st = await chrome.storage.local.get([kLast, kBack])
+  const back = st[kBack] || 0   // ย้อนหลังไปแล้วกี่วัน
+  const filling = back < INCOME_BACK_DAYS
+  if (!filling && Date.now() - (st[kLast] || 0) < INCOME_EVERY_MIN * 60_000) return ''
+  const from = filling ? back : 0, to = filling ? Math.min(INCOME_BACK_DAYS, back + INCOME_STEP) : 30
+  const cur = (await chrome.tabs.get(tab.id)).url || ''
+  if (!INCOME_HOST[platform].test(cur) || /login|signin|register/i.test(cur)) {
+    await chrome.tabs.update(tab.id, { url: INCOME_HOME[platform]() }); await waitLoaded(tab.id); await sleep(8000)
+  }
+  const got = await chrome.tabs.sendMessage(tab.id, { type: 'income', from, to }).catch(e => ({ error: String(e && e.message || e) }))
+  if (!got || got.error) return `${platform} รายรับ: ${(got && got.error) || 'ไม่ตอบ'}`
+  const rows = got.rows || []
+  let priced = 0, netted = 0
+  for (let i = 0; i < rows.length; i += 300) {
+    const res = await fetchRetry(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key },
+      body: JSON.stringify({ income: rows.slice(i, i + 300), platform, dry: !!dry }),
+    })
+    const j = await res.json().catch(() => ({}))
+    if (!res.ok) return `${platform} รายรับ: ส่งเข้า donnaweb ไม่สำเร็จ ${j.error || res.status}`
+    priced += j.priced || 0; netted += j.netted || 0
+  }
+  if (!dry) await chrome.storage.local.set({ [kLast]: Date.now(), ...(filling ? { [kBack]: to } : {}) })
+  return `${platform} รายรับ${dry ? ' [ทดลอง]' : ''} (${filling ? `ย้อนหลัง ${from}–${to}` : `${to}`} วัน): อ่าน ${rows.length} · แก้ราคา ${priced} · ยอดโอนแล้ว ${netted}`
+}
+
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   if (m.type === 'orders') {
     for (const r of m.rows || []) buffer.set(r.orderNumber, r)
@@ -357,7 +428,8 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       chrome.storage.local.set({ raws: Object.fromEntries(keep) })
     })
   } else if (m.type === 'login-page') {
-    sawLogin = true
+    // นับเฉพาะแท็บบอท — แท็บอื่นที่คนในร้านเปิด (Shopee/TikTok/Lazada) ไปหน้าล็อกอิน ไม่เกี่ยว
+    chrome.storage.local.get('tabId').then(({ tabId }) => { if (!tabId || sender.tab?.id === tabId) sawLogin = true })
   } else if (m.type === 'sync-now') {
     runSync(); reply({ ok: true })
   } else if (m.type === 'report-file') {

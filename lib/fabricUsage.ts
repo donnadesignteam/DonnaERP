@@ -43,6 +43,7 @@ export type CutLine = {
   meters: number        // เมตรที่ได้จากรายการนี้
   warn?: string         // มีปัญหา (อ่านชนิดไม่ออก / ไม่มีขนาด) — ไม่นับเมตร
   skip?: boolean        // ไม่ใช่งานตัดผ้า (ราง/อุปกรณ์) — ไม่ต้องโชว์เป็นปัญหา
+  tie?: { size: string; n: number } | null   // สายรวบ (ยอดตัด lib/cutFabric.ts) — null = ม่านพับไม่มีสายรวบ
 }
 
 export type CutCalc = {

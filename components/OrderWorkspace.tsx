@@ -11,7 +11,7 @@ import { useResync, resyncOnReconnect } from '@/lib/useResync'
 import { changedOnly } from '@/lib/changedOnly'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
-import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, emptyItem as emptyRawItem } from '@/lib/itemFormat'
+import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, fixHalfCm, emptyItem as emptyRawItem } from '@/lib/itemFormat'
 import { railLink } from '@/lib/rail'
 import { installSerial, formatSerial, matchSerial, serialNum } from '@/lib/serialNo'
 import { AP_TECHS } from '@/lib/appointmentMeta'
@@ -1828,10 +1828,11 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   async function saveIncomeRows() {
     setPasteSaving(true)
     const now = new Date().toISOString()
-    const applied = new Map<string, { net_income: number; net_income_at: string | null }>()
+    const applied = new Map<string, { price: number; net_income: number; net_income_at: string | null }>()
     for (const r of incomeRows) {
       if (!r.matchedId) continue
-      const updates = { net_income: r.amount, net_income_at: toIsoDate(r.payoutDate) || null }
+      // ราคา Shopee = ยอดเงินสุทธิ (เงินเข้าร้าน) — ตรงกับที่บอทลงให้
+      const updates = { price: r.amount, net_income: r.amount, net_income_at: toIsoDate(r.payoutDate) || null }
       const { error: err } = await oeUpdate({ ...updates, updated_at: now }).eq('id', r.matchedId)
       if (err) { setPasteSaving(false); setError(`บันทึกยอดโอนไม่สำเร็จ: ${err.message}`); return }
       applied.set(r.matchedId, updates)
@@ -2880,7 +2881,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     }
 
     const body = asForm
-      ? toPrint.map((r, i) => `<div class="order"><pre class="copy" contenteditable="true" spellcheck="false" data-id="${r.id}">${formatOrderHtml(withPrintSerial(r))}</pre>${qrs[i] ? `<div class="qr-box"><img class="qr" src="${qrs[i]}"/></div>` : ''}</div>`).join('')
+      ? toPrint.map((r, i) => `<div class="order"><pre class="copy" contenteditable="true" spellcheck="false" data-id="${r.id}">${formatOrderHtml(withPrintSerial(r), { cut: true })}</pre>${qrs[i] ? `<div class="qr-box"><img class="qr" src="${qrs[i]}"/></div>` : ''}</div>`).join('')
       : `<h2>${escHtml(title)} (${toPrint.length} รายการ)</h2>
 ${printTableHtml(toPrint, printCols.pick(printColDefs()))}`
 
@@ -2901,6 +2902,7 @@ ${printTableHtml(toPrint, printCols.pick(printColDefs()))}`
   .dg { color: #006000; font-weight: 700; }
   pre.copy { font-family: 'Sarabun', 'Noto Sans Thai', sans-serif; font-size: 16px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; margin: 0; }
   pre.copy .rail { color: #c00; }
+  pre.copy .cut { font-size: 13px; }
   /* ต้องเป็น block — break-inside: avoid ไม่ทำงานบน flex container (Chromium) ทำให้ออเดอร์โดนตัดข้ามหน้า
      avoid = ออเดอร์ไหนไม่พอที่ท้ายหน้า ยกไปขึ้นหน้าใหม่ทั้งใบ */
   .order { display: block; break-inside: avoid; page-break-inside: avoid; padding-bottom: 28px; margin-bottom: 28px; border-bottom: 1px dashed #b0b0b0; }
@@ -4659,7 +4661,7 @@ ${body}
                     <td style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap', fontWeight: r.price ? 600 : 400, color: r.price ? 'var(--ink)' : 'var(--ink-4)' }}>
                       {r.price ? `${r.price.toLocaleString('th-TH')} ฿` : '-'}
                       {r.net_income != null && (
-                        <div title={`ยอดโอนจริงจากไฟล์รายรับ Shopee${r.net_income_at ? ` · โอนเมื่อ ${r.net_income_at}` : ''}`}
+                        <div title={`ยอดโอนจริง (เงินเข้าร้านหลังหักค่าธรรมเนียม)${r.net_income_at ? ` · โอนเมื่อ ${r.net_income_at}` : ''}`}
                           style={{ fontSize: 11, fontWeight: 600, color: '#5F7F5A' }}>รับจริง {r.net_income.toLocaleString('th-TH')} ฿</div>
                       )}
                     </td>
@@ -5808,6 +5810,9 @@ ${body}
                 <div style={{ marginBottom: 14 }}>
                   {secForm && formHead('ยอดเงิน')}
                   <label style={secLbl}>ราคาสุทธิ (บาท)</label>
+                  {['Shopee', 'Tiktok', 'Lazada'].includes(modal.data.platform ?? '') && !modal.data.is_installation && (   // IN งานติดตั้ง ราคามาจาก QT ไม่ใช่บอท
+                    <div style={{ fontSize: 11, color: 'var(--ink-3)', marginBottom: 5 }}>เว้นว่างได้ — บอทลงเงินเข้าร้านจริง (หลังหักค่าธรรมเนียม) ให้เอง</div>
+                  )}
                   <input type="number" step="0.01" value={modal.data.price ?? ''} onChange={e => set('price', e.target.value)}
                     data-missing={String(modal.data.price ?? '').trim() ? undefined : ''}
                     style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
@@ -6122,7 +6127,7 @@ ${body}
                 ยกเลิก
               </button>
               <button onClick={async () => {
-                const newItems = itemsModal.items.length > 0 ? itemsModal.items : null
+                const newItems = itemsModal.items.length > 0 ? itemsModal.items.map(it => ({ ...it, width: fixHalfCm(it.width), height: fixHalfCm(it.height) })) : null
                 const now = new Date().toISOString()
                 // สั่งนอกในรายการ → ลงคอลัมน์สั่งนอกของออเดอร์ + ประทับเวลาเมื่อข้อความเปลี่ยน
                 const itemsOut = itemsOutsourceText(itemsModal.items)

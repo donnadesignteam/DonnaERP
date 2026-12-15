@@ -313,7 +313,23 @@ async function ttReveal(nos) {
   }
   return names
 }
+// ── รายรับรายออเดอร์ (ทั้ง 3 เจ้า) — ให้ hook.js (MAIN world) ยิง API ของหน้าเว็บ แล้วรอคำตอบ ──
+function pageIncome(from, to) {
+  const id = Math.random().toString(36).slice(2)
+  return new Promise((resolve) => {
+    const t = setTimeout(() => { window.removeEventListener('message', on); resolve({ error: 'รออ่านรายรับนานเกิน 4 นาที' }) }, 4 * 60_000)
+    function on(e) {
+      if (e.source !== window || !e.data || e.data.__donnaIncome !== 2 || e.data.id !== id) return
+      clearTimeout(t); window.removeEventListener('message', on)
+      resolve(e.data.error ? { error: e.data.error } : { rows: e.data.rows || [] })
+    }
+    window.addEventListener('message', on)
+    window.postMessage({ __donnaIncome: 1, id, from, to }, location.origin)
+  })
+}
+
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m && m.type === 'income') { pageIncome(m.from || 0, m.to || 30).then(reply); return true }
   if (m && m.type === 'do-report') doReport()
   // Shopee: กดหน้าถัดไป (ใบพร้อมส่งกำหนดส่งสั้น ตกไปหน้าท้ายๆ) → hook ดักคำตอบหน้าใหม่เอง
   if (m && m.type === 'next-page' && !IS_TT && !IS_LZ) {
