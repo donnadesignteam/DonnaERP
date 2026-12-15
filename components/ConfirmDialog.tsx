@@ -36,7 +36,7 @@ export function useConfirm() {
     if (!pending) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); pending.resolve(false); setPending(null) }
-      else if (e.key === 'Enter') { e.preventDefault(); pending.resolve(true); setPending(null) }
+      else if (e.key === 'Enter') { e.preventDefault(); pending.resolve(!pending.focusCancel); setPending(null) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

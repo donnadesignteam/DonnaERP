@@ -32,6 +32,7 @@ const HIDE = new Set([
   'status', 'is_urgent', 'is_installation', 'is_dropoff', 'is_ordered', 'rail_packed', 'rail_packed_at',
   // IN จากนัดหมาย: เลขนัดดิบ (uuid) โชว์เป็น "นัดหมาย" (_ap) แทน · วัน/เวลานัดยึดที่ AP (ช่องเก่าเดา 9:00 ชวนเข้าใจผิด)
   'appointment_id',
+  'entry_kind',   // ประเภทที่กดตอนเพิ่มรายการ (ค่าภายใน platform/outside/install) — โชว์ดิบ อ่านไม่รู้เรื่อง
 ])
 // ช่องวันติดตั้งแบบเก่า — ซ่อนเฉพาะ IN ที่ผูกนัดหมาย
 const HIDE_IF_AP = new Set(['installation_date', 'install_time'])

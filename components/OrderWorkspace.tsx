@@ -1447,11 +1447,13 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
 
   // ติ๊ก "จัดส่งแล้ว": order_status='จัดส่งแล้ว' + shipped_at=now + is_urgent (คงงานเสร็จ)
   // ติ๊กออก: กลับเป็น 'รอจัดส่ง' + shipped_at=null (ยังถือว่างานเสร็จ)
+  // IN ผูกนัดที่ยังไม่ยกเลิก → จัดส่ง/ติดตั้งแล้วเปลี่ยนตาม AP เท่านั้น (กันติ๊ก/ใส่เลขพัสดุข้ามนัด · user 15ธ.ค.69)
+  const apLocked = (r?: Entry) => !!r?.appointment_id && apById.get(r.appointment_id)?.box !== 'cancelled'
+  const AP_LOCK_MSG = 'ออเดอร์นี้ผูกนัดหมาย AP — จัดส่ง/ติดตั้งแล้วเปลี่ยนตามนัด ไปกดที่ปฏิทินนัดหมาย'
   const toggleShipped = async (id: string, checked: boolean) => {
     const row = rows.find(r => r.id === id)
     const now = new Date().toISOString()
-    // IN ผูกนัดที่ยังไม่ยกเลิก → จัดส่ง/ติดตั้งแล้วเปลี่ยนตาม AP เท่านั้น (กันติ๊กข้ามนัด · user 15ธ.ค.69)
-    if (row?.appointment_id && apById.get(row.appointment_id)?.box !== 'cancelled') { setError('ออเดอร์นี้ผูกนัดหมาย AP — จัดส่ง/ติดตั้งแล้วเปลี่ยนตามนัด ไปกดที่ปฏิทินนัดหมาย'); return }
+    if (apLocked(row)) { setError(AP_LOCK_MSG); return }
     if (row && isClaimEntry(row)) {
       const st = checked ? 'ส่งแล้ว' : 'แพ็คแล้ว'
       const { error: cErr } = await claimUpdate({ status: st, shipped_at: checked ? now : null, updated_at: now }).eq('id', id)
@@ -1536,6 +1538,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const saveShipments = async () => {
     if (!shipModal) return
     const row = rows.find(r => r.id === shipModal.id)
+    if (apLocked(row)) { setError(AP_LOCK_MSG); setShipModal(null); return }
     const parcels = shipModal.parcels.map(p => ({ ...p, no: p.no.trim() })).filter(p => p.no)
     if (parcels.length === 0) { alert('กรอกเลขพัสดุอย่างน้อย 1 เลข'); return }
     setShipSaving(true)
@@ -4896,6 +4899,7 @@ ${body}
             )}
             <button onClick={() => {
               setOpenAction(null); setActionRect(null)
+              if (apLocked(r)) { setError(AP_LOCK_MSG); return }
               const payload = { id: r.id, orig: (r.shipments || []).map(s => s.no), parcels: (r.shipments || []).map(s => ({ no: s.no, carrier: s.carrier, manual: true })).concat([{ no: '', carrier: '', manual: false }]) }
               // ยังไม่ติดตั้ง extension → ชวนติดตั้งก่อน (กดข้ามไปกรอกเลขได้ / กดไม่เตือนอีกได้)
               if (!extReady && localStorage.getItem('donna_track_ext_dismissed') !== '1') setExtPrompt(payload)
