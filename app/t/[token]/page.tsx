@@ -76,8 +76,10 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
   //   → ลูกค้าเห็นวันเก่าที่ผ่านไปแล้ว / IN ใหม่ไม่โชว์วันเลย) · โชว์เฉพาะนัดที่ยังเปิดอยู่และเป็นงานติดตั้งที่มีวันแล้ว
   let apptDay: string | null = install ? r.installation_date : null
   let apptTime: string | null = r.install_time
+  let apInstalled = false   // นัด AP ติดตั้งเสร็จแล้ว (กล่องงานเสร็จ) → ขึ้นติดตั้งเรียบร้อย แม้สถานะ IN ยังไม่ถูกปรับ
   if (install && r.appointment_id) {
     const { data: ap } = await supabase.from('appointments').select('appointment_datetime, work_type, box').eq('id', r.appointment_id).maybeSingle()
+    apInstalled = ap?.box === 'done'
     const iso = ap && (ap.box || 'active') === 'active' && ap.work_type === 'ติดตั้ง' ? ap.appointment_datetime : null
     const th = iso ? new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString() : ''   // เวลาไทย (เซิร์ฟเวอร์เป็น UTC)
     apptDay = th ? th.slice(0, 10) : null
@@ -87,7 +89,7 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
   const cancelled = r.order_status === 'ยกเลิก'
   let cur = STEP_OF[r.order_status ?? ''] ?? 0
   if (r.is_urgent) cur = Math.max(cur, 4)   // ติ๊ก "งานเสร็จ" = ผลิตเสร็จแล้ว
-  if (install && r.install_status === 'ติดตั้งแล้ว') cur = 5
+  if (install && (r.install_status === 'ติดตั้งแล้ว' || (apInstalled && !cancelled))) cur = 5
   const done = cur >= 5
 
   // เวลาที่ถึงแต่ละขั้น — จากประวัติสถานะ (ของหน้าสแกน/แก้สถานะ) เอาเวลาแรกที่เข้าขั้นนั้น

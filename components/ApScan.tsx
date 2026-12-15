@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { stampActor } from '@/lib/adminActor'
-import { syncInsWithAp, apDoneShift, unfinishedInsOf, type ApIn } from '@/lib/apCancel'
+import { syncInsWithAp, apDoneShift, unfinishedInsOf, activeInsOf, type ApIn } from '@/lib/apCancel'
+import { inProduced } from '@/lib/orderTabs'
 import { readStaffSession } from '@/lib/staffSession'
 import { formatSerial } from '@/lib/serialNo'
 import { type Appointment, type ApScanAction, scanActions, scanPatch } from '@/lib/appointmentMeta'
@@ -29,9 +30,28 @@ export default function ApScan({ id }: { id: string }) {
     supabase.from('appointments').select('*').eq('id', id).maybeSingle().then(({ data, error }) => {
       if (error) setErr(error.message)
       else if (!data) setErr('ไม่พบนัดหมายนี้ (อาจถูกลบไปแล้ว)')
-      else setAp(data as Appointment)
+      else {
+        setAp(data as Appointment)
+        // นัดติดตั้งเสร็จแล้ว แต่ออเดอร์ IN ยังไม่ถูกปรับ (ครั้งก่อนเน็ตหลุด) → ให้กดอัปเดตใหม่ได้จากหน้านี้
+        if (data.box === 'done') activeInsOf(data.id).then(l => { if (l.some(o => inProduced(o.order_status))) setWarn('อัปเดตออเดอร์ IN ไม่สำเร็จ') }).catch(() => {})
+      }
     })
   }, [id])
+  // ลองปรับออเดอร์ IN ตามนัดที่ติดตั้งเสร็จอีกครั้ง
+  const retrySync = async () => {
+    if (!ap || busy) return
+    setBusy(true)
+    const s = readStaffSession()
+    try { await syncInsWithAp(ap.id, true, s?.nickname || s?.code || null); setWarn(''); try { navigator.vibrate?.(150) } catch {} }
+    catch { setWarn('อัปเดตออเดอร์ IN ไม่สำเร็จ') }
+    setBusy(false)
+  }
+  const warnBox = warn && (
+    <>
+      <p style={{ fontSize: 14, color: '#C0563F', fontWeight: 700, marginTop: 12 }}>⚠️ {warn} — เช็กเน็ตแล้วกดลองใหม่</p>
+      <button style={btn('#C0563F')} disabled={busy} onClick={retrySync}>{busy ? 'กำลังอัปเดต…' : 'ลองอัปเดตอีกครั้ง'}</button>
+    </>
+  )
 
   const run = async (action: ApScanAction) => {
     if (!ap || busy) return
@@ -49,7 +69,7 @@ export default function ApScan({ id }: { id: string }) {
       // ‼️ ปรับ IN พลาด (เน็ตหลุด) → ลองซ้ำ (ข้ามใบที่ปรับไปแล้วเอง) · ยังพลาด = บอกช่าง ไม่เงียบ (เดิมนัดเสร็จแต่ IN ค้างรอติดตั้ง ไม่มีใครรู้)
       const by = s?.nickname || s?.code || null
       try { await syncInsWithAp(ap.id, shift, by) }
-      catch { try { await syncInsWithAp(ap.id, shift, by) } catch (e) { setWarn(`บันทึกนัดแล้ว แต่ปรับสถานะออเดอร์ IN ไม่สำเร็จ (${(e as Error).message}) — แจ้งแอดมินให้ติ๊กในหน้าออเดอร์`) } }
+      catch { try { await syncInsWithAp(ap.id, shift, by) } catch { if (shift) setWarn('อัปเดตออเดอร์ IN ไม่สำเร็จ') } }
     }
     setBusy(false)
     try { navigator.vibrate?.(150) } catch {}
@@ -91,18 +111,19 @@ export default function ApScan({ id }: { id: string }) {
             {head}
             <p style={{ fontSize: 17, fontWeight: 800, marginTop: 14 }}>บันทึกแล้ว: {LABEL[done]}</p>
             {done !== 'install_ok' && <p style={{ fontSize: 13, color: '#666' }}>งานกลับเป็น “รอนัดหมาย” — แอดมินจะนัดวันใหม่</p>}
-            {warn && <p style={{ fontSize: 13, color: '#C0563F', fontWeight: 700 }}>⚠️ {warn}</p>}
+            {warnBox}
           </>
         ) : (
           <>
             {head}
             {(() => {
               const acts = scanActions(ap)
-              if (!acts.length) return (
+              if (!acts.length) return (<>
                 <p style={{ marginTop: 16, fontSize: 14, color: '#C0563F', fontWeight: 700 }}>
                   {ap.box === 'done' ? 'งานนี้ติดตั้งเสร็จแล้ว' : ap.box === 'cancelled' ? 'นัดหมายนี้ถูกยกเลิกแล้ว' : 'ยังไม่ได้นัดงาน (รอนัดหมาย) — ให้แอดมินตั้งงานและวันนัดก่อน'}
                 </p>
-              )
+                {warnBox}
+              </>)
               // วัดหน้างาน / ติดตั้ง ใช้ปุ่มชุดเดียวกัน: สำเร็จ · ไม่สำเร็จ → รอแก้ / เสร็จ50%
               const m = acts[0] === 'measure_done'
               const word = m ? 'วัดหน้างาน' : 'ติดตั้ง'

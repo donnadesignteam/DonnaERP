@@ -18,6 +18,8 @@ import PhotoViewer from '@/components/PhotoViewer'
 import { useConfirm } from '@/components/ConfirmDialog'
 import { useShipConfirm } from '@/components/ShipConfirm'
 import { isOwnSale, payOf } from '@/lib/orderMoney'
+import { setInStatus } from '@/lib/apCancel'
+import { inProduced } from '@/lib/orderTabs'
 
 const STOCK_CUT_ON = false   // ตัดสต็อกผ้าอัตโนมัติตอนสแกนตัด (ปิดไว้ก่อน รอใส่ยอดตั้งต้น)
 
@@ -684,7 +686,17 @@ function ScanContent() {
 
     // แพ็คราง = ติ๊ก flag อย่างเดียว ไม่เปลี่ยนสถานะหลักของออเดอร์
     const special: SpecialKind | undefined = stage.special
-    const done = special === 'rail' || special === 'install' ? o : { ...o, order_status: data.status }
+    let done = special === 'rail' || special === 'install' ? o : { ...o, order_status: data.status }
+    // IN ผลิตเสร็จ (แพ็คแล้ว) หลังนัด AP ติดตั้งเสร็จไปแล้ว → จัดส่งแล้วเลย แบบเดียวกับตอนกดนัดติดตั้งเสร็จ (ยอดภาพรวม/โบนัสนับจากจัดส่งแล้ว · user 15ธ.ค.69)
+    if (o.appointment_id && inProduced(done.order_status)) {
+      const { data: ap } = await supabase.from('appointments').select('box').eq('id', o.appointment_id).maybeSingle()
+      if (ap?.box === 'done') {
+        try {
+          await setInStatus([{ id: o.id, status: 'จัดส่งแล้ว', order_number: o.order_number ?? null, customer_name: o.customer_name ?? null }], tech?.name || tech?.code || null, { shipped_at: new Date().toISOString() })
+          done = { ...done, order_status: 'จัดส่งแล้ว' }
+        } catch {}
+      }
+    }
     setOrder(done)
     setPhase('done')
     if (t.stageKey === 'cut') splitCut(scanNoOf(o, ord), o.items, false)

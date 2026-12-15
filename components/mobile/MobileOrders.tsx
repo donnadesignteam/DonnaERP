@@ -8,7 +8,8 @@ import { syncRows, byEntryDateDesc } from '@/lib/rowCache'
 import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
 import { formatItemLinesGrouped, type RawItem } from '@/lib/itemFormat'
 import { effShipping } from '@/lib/shipping'
-import { ORDER_TABS, matchQuickTab, PROD_STATUS_COLOR, effectiveDueDate, daysRemaining, daysLabel, daysColor, type QuickTab } from '@/lib/orderTabs'
+import { fetchByIds } from '@/lib/fetchByIds'
+import { ORDER_TABS, matchQuickTab, inProduced, PROD_STATUS_COLOR, effectiveDueDate, daysRemaining, daysLabel, daysColor, type QuickTab } from '@/lib/orderTabs'
 import { useStickyState, useScrollRestore, usePullToRefresh, PullIndicator, UpdatedRow, CardSkeleton, pillBtn, searchInput, clamp } from './mobileUi'
 import ScanFolderButton from './ScanFolderButton'
 import { useResync } from '@/lib/useResync'
@@ -18,6 +19,7 @@ import { useResync } from '@/lib/useResync'
 //    แต่ตรรกะแท็บ/สี ใช้ lib/orderTabs.ts ร่วมกัน จะได้ไม่กรองข้อมูลเพี้ยนจากหน้าเดสก์ท็อป
 type Entry = {
   id: string
+  appointment_id?: string | null   // ออเดอร์ IN ของนัดหมาย AP (แท็บเหมือนหน้าคอม)
   serial_no?: string | null
   entry_date: string | null
   deadline: string | null
@@ -64,6 +66,8 @@ export default function MobileOrders() {
     } catch { setError('สร้างลิงก์เช็คสถานะไม่สำเร็จ ลองใหม่อีกครั้ง') }
   }
   const [updatedAt, setUpdatedAt] = useState<number | null>(null)
+  const [apDone, setApDone] = useState<Set<string>>(new Set())   // นัด AP ที่ติดตั้งเสร็จแล้ว
+  const isApDone = (r: Entry) => !!r.appointment_id && apDone.has(r.appointment_id)
   // แท็บ/คำค้น จำไว้ข้ามการเปลี่ยนหน้า — กดการ์ดเข้าโฟลเดอร์ลูกค้าแล้วกด back ต้องกลับมาที่เดิม
   const [tab, setTab] = useStickyState<QuickTab>('orders:tab', 'all')
   const [search, setSearch] = useStickyState('orders:q', '')
@@ -72,7 +76,7 @@ export default function MobileOrders() {
   const load = async () => {
     // ‼️ เลือกเฉพาะคอลัมน์ที่การ์ด + ตรรกะแท็บ/วันที่ (orderTabs/shipping) ใช้จริง — เดิม select('*') ดึงทุกคอลัมน์เปลืองเน็ตมือถือ
     // + จำไว้ในเครื่อง ขอเฉพาะใบที่เปลี่ยน (lib/rowCache.ts) — เดิมเปิดหน้าทีไรดึงทั้งตาราง ~0.5 MB
-    const cols = 'id, serial_no, entry_date, deadline, shipping_datetime, customer_name, order_number, platform, order_status, courier, items, is_urgent, is_installation, is_dropoff, install_time, notes, address, phone'
+    const cols = 'id, serial_no, entry_date, deadline, shipping_datetime, customer_name, order_number, platform, order_status, courier, items, is_urgent, is_installation, is_dropoff, install_time, notes, address, phone, appointment_id'
     const { data, error: err } = await syncRows<Entry>({
       key: 'mobile-orders', table: 'order_entries', select: cols, sort: byEntryDateDesc,
       full: () => supabase.from('order_entries').select(cols)
@@ -85,6 +89,12 @@ export default function MobileOrders() {
       setPageCache(MOBILE_CACHE, { rows: data })
       setUpdatedAt(Date.now())
       setRows(data)   // โหลดพลาด = คงรายการเดิมไว้ (เดิมทับด้วยข้อมูลครึ่งๆ กลางๆ/ว่าง)
+      // IN ที่ผลิตเสร็จของนัดที่ติดตั้งเสร็จแล้ว → นับแท็บจัดส่งแล้ว เหมือนหน้าคอม (ขอเฉพาะนัดของใบที่เกี่ยว)
+      const ids = [...new Set(data.filter(r => r.appointment_id && inProduced(r.order_status)).map(r => r.appointment_id!))]
+      if (ids.length) {
+        const { data: aps } = await fetchByIds<{ id: string; box: string }>(ids, c => supabase.from('appointments').select('id, box').in('id', c))
+        setApDone(new Set((aps ?? []).filter(a => a.box === 'done').map(a => a.id)))
+      } else setApDone(new Set())
     }
     setLoading(false)
   }
@@ -103,15 +113,15 @@ export default function MobileOrders() {
 
   const counts = useMemo(() => {
     const c: Record<string, number> = {}
-    for (const t of ORDER_TABS) c[t.id] = rows.filter(r => matchQuickTab(r, t.id)).length
+    for (const t of ORDER_TABS) c[t.id] = rows.filter(r => matchQuickTab(r, t.id, isApDone(r))).length
     return c
-  }, [rows])
+  }, [rows, apDone])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const displayed = useMemo(() => {
     const q = search.trim().toLowerCase()
     const list = rows.filter(r => {
       // พิมพ์ค้นหา = ข้ามตัวกรองแท็บ ค้นเจอทุกแถบรวมจัดส่งแล้ว/ยกเลิก (เหมือนหน้าเดสก์ท็อป)
-      if (!q) return matchQuickTab(r, tab)
+      if (!q) return matchQuickTab(r, tab, isApDone(r))
       return (r.customer_name ?? '').toLowerCase().includes(q)
         || (r.order_number ?? '').toLowerCase().includes(q)
         || (r.phone ?? '').toLowerCase().includes(q)
@@ -132,7 +142,7 @@ export default function MobileOrders() {
       if (db === null) return -1
       return da - db
     })
-  }, [rows, tab, search])
+  }, [rows, tab, search, apDone])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div>
