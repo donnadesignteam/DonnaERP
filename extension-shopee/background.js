@@ -194,16 +194,18 @@ async function postRows(c, platform, rows, dry) {
 }
 // เปิดทีละแท็บสถานะ ให้ content.js อ่าน → คืนแถวทั้งหมด หรือ null ถ้าหลุดล็อกอิน
 async function collect(tab, urls, waitMs) {
-  buffer = new Map(); sawLogin = false
+  buffer = new Map(); sawLogin = false; let loginHit = false
   for (const [url, ms] of urls.map(u => [u, waitMs(u)])) {
     await chrome.tabs.update(tab.id, { url })
     await waitLoaded(tab.id)
     await sleep(ms)
     // หน้าล็อกอินแวบเดียว (Shopee เด้งผ่าน accounts. ต่ออายุล็อกอินแล้วกลับเอง) ไม่นับว่าหลุด — ดูว่าแท็บยังค้างหน้าล็อกอินจริงไหม
-    if (sawLogin) {
-      const t = await chrome.tabs.get(tab.id).catch(() => null)
-      if (t && !/signin|login|accounts\./i.test(t.url || '')) sawLogin = false; else return null
-    }
+    // ‼️ 16ธ.ค.69 เช็ก URL จริงด้วย: Shopee เด้งไปหน้าล็อกอินช้า (หลังเช็ก) → เดิมรีเซ็ต sawLogin ทิ้งทุกแท็บ แล้วรายงาน "ไม่เจอออเดอร์" แทน "หลุดล็อกอิน"
+    const t = await chrome.tabs.get(tab.id).catch(() => null)
+    const onLogin = !t || /signin|login|accounts\./i.test(t.url || '')
+    if (onLogin) return null
+    if (sawLogin && !buffer.size) loginHit = true   // เคยเห็นหน้าล็อกอินระหว่างรอบ แต่ยังไม่ได้ออเดอร์เลย → จำไว้ตัดสินตอนจบ
+    sawLogin = false
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
     if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
       for (let p = 0; p < 15; p++) {
@@ -213,6 +215,7 @@ async function collect(tab, urls, waitMs) {
       }
     }
   }
+  if (!buffer.size && (loginHit || sawLogin)) return null   // ไม่ได้ออเดอร์สักใบ + เคยเด้งหน้าล็อกอิน = หลุดล็อกอิน
   return [...buffer.values()]
 }
 
