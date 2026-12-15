@@ -47,7 +47,7 @@ export default function ActivityLog() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { load(true) }, [cat])
 
-  const cats = ['', 'ออเดอร์', 'เคลม', 'งานติดตั้ง', 'สั่งซื้อ', 'สต็อก', 'ใบลา', 'สแกนผลิต']
+  const cats = ['', 'ออเดอร์', 'เคลม', 'นัดหมาย', 'งานติดตั้ง', 'สั่งซื้อ', 'สต็อก', 'ใบลา', 'สแกนผลิต']
 
   return (
     <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 20, boxShadow: '0 4px 16px rgba(120,86,58,0.10)', padding: '22px 24px' }}>

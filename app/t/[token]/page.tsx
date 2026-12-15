@@ -67,11 +67,22 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
   if (!id) notFound()
 
   const { data: r } = await supabase.from('order_entries')
-    .select('id, order_number, serial_no, customer_name, order_status, is_urgent, is_installation, installation_date, install_time, install_status, status_history, shipments, items, created_at, done_at, shipped_at')
+    .select('id, order_number, serial_no, customer_name, order_status, is_urgent, is_installation, installation_date, install_time, install_status, status_history, shipments, items, created_at, done_at, shipped_at, appointment_id')
     .eq('id', id).maybeSingle()
   if (!r) notFound()
 
   const install = !!r.is_installation
+  // วันนัดติดตั้ง: ออเดอร์ IN ของนัดหมาย AP → ใช้วันนัดของ AP (installation_date ในใบเป็นของปฏิทินเก่า ย้ายมาแล้วค้างไม่อัปเดต
+  //   → ลูกค้าเห็นวันเก่าที่ผ่านไปแล้ว / IN ใหม่ไม่โชว์วันเลย) · โชว์เฉพาะนัดที่ยังเปิดอยู่และเป็นงานติดตั้งที่มีวันแล้ว
+  let apptDay: string | null = install ? r.installation_date : null
+  let apptTime: string | null = r.install_time
+  if (install && r.appointment_id) {
+    const { data: ap } = await supabase.from('appointments').select('appointment_datetime, work_type, box').eq('id', r.appointment_id).maybeSingle()
+    const iso = ap && (ap.box || 'active') === 'active' && ap.work_type === 'ติดตั้ง' ? ap.appointment_datetime : null
+    const th = iso ? new Date(new Date(iso).getTime() + 7 * 3600_000).toISOString() : ''   // เวลาไทย (เซิร์ฟเวอร์เป็น UTC)
+    apptDay = th ? th.slice(0, 10) : null
+    apptTime = th ? `${Number(th.slice(11, 13))}:${th.slice(14, 16)}` : null
+  }
   const steps = install ? STEPS_INSTALL : STEPS_SHIP
   const cancelled = r.order_status === 'ยกเลิก'
   let cur = STEP_OF[r.order_status ?? ''] ?? 0
@@ -126,8 +137,8 @@ export default async function TrackPage({ params }: { params: Promise<{ token: s
               <i style={{ background: statusColor }} />
               <b>{headline}</b>
             </div>
-            {install && r.installation_date && !cancelled && !done && (
-              <div className="tk-appt">นัดติดตั้ง <b>{fmtDay(r.installation_date)}{r.install_time ? ` · ${r.install_time}` : ''}</b></div>
+            {install && apptDay && !cancelled && !done && (
+              <div className="tk-appt">นัดติดตั้ง <b>{fmtDay(apptDay)}{apptTime ? ` · ${apptTime}` : ''}</b></div>
             )}
             {!cancelled && (
               <ol className="tk-steps">

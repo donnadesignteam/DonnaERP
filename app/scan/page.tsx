@@ -402,7 +402,7 @@ function ScanContent() {
 
   // ค้นออเดอร์: id ก่อน (แม่นสุด) → order_number แบบไม่สนตัวพิมพ์ → contains (เผื่อช่องว่าง/QR เก่า)
   async function findOrder(id: string, ord: string) {
-    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items, notes, platform, is_installation, price, payment_status, paid_amount, deposit'
+    const cols = 'id, order_number, customer_name, order_status, courier, shipments, packing_photos, items, notes, platform, is_installation, price, payment_status, paid_amount, deposit, appointment_id'
     if (id) {
       const { data } = await supabase.from('order_entries').select(cols).eq('id', id).limit(1)
       if (data && data[0]) return data[0]
@@ -641,6 +641,11 @@ function ScanContent() {
     const o = await findOrder(id, ord)
     if (!o) { setOrder({ order_number: ord || `id:${id}` }); setPhase('noorder'); return null }
     if ('__claimId' in o) return runClaimScan(t, o.__claimId)   // QR เก่าของใบเคลม → เดินสถานะงานเคลมแทน
+    // ออเดอร์ IN ของนัดหมาย AP: ติดตั้งแล้ว = นัดติดตั้งเสร็จ (สแกน QR ของ AP) — ไม่ให้สแกนจัดส่งที่ใบ IN (นัดถูกยกเลิก = ส่งของแทน สแกนได้) · ฐานกันซ้ำ: sql/scan_install_guard_20261212.sql
+    if (t.stageKey === 'shipped' && o.appointment_id) {
+      const { data: ap } = await supabase.from('appointments').select('box').eq('id', o.appointment_id).maybeSingle()
+      if (ap && ap.box !== 'cancelled') { setOrder(o); setPhase('error'); setMsg(AP_SHIP_MSG); return null }
+    }
     if (t.stageKey === 'shipped' && !(await askShip({ title: o.order_number || o.customer_name || 'ไม่มีเลขคำสั่งซื้อ', sub: o.order_number ? o.customer_name : '', unpaid: isOwnSale(o) ? payOf(o).remain : null }))) return cancelShipped()
     // ไม่บล็อก: ใบที่ยังไม่มีรายการ (แอดมินยังไม่ลง) · ตัวอย่างผ้า (แผนกตัดตัดจริง)
     const its: any[] = Array.isArray(o.items) ? o.items : []
@@ -672,6 +677,7 @@ function ScanContent() {
       }
       if (data?.result === 'not_found') { setPhase('noorder'); return null }
       // sql/scan_guard_20261011.sql — ใบยกเลิกแล้วไม่เดินสถานะ
+      if (data?.result === 'ap_install') { setPhase('error'); setMsg(AP_SHIP_MSG); return null }
       if (data?.result === 'cancelled') { setPhase('error'); setMsg('ออเดอร์นี้ถูกยกเลิกแล้ว — ไม่ได้บันทึก ถ้าจะทำต่อให้แอดมินเปลี่ยนสถานะก่อน'); return null }
       setPhase('error'); setMsg(String(data?.result || 'อัปเดตไม่สำเร็จ')); return null
     }
@@ -1181,6 +1187,8 @@ function ScanRouter() {
   const ap = (useSearchParams().get('ap') || '').trim()
   return ap ? <ApScan id={ap} /> : <ScanContent />
 }
+
+const AP_SHIP_MSG = 'ออเดอร์นี้มาจากนัดหมายติดตั้ง (AP) — ติดตั้งเสร็จให้ช่างสแกน QR ของนัดหมาย ไม่ต้องสแกนจัดส่งที่ใบนี้ · ไม่ได้บันทึก'
 
 export default function ScanPage() {
   return (

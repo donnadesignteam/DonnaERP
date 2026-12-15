@@ -14,7 +14,7 @@ const MOBILE_OF: Record<string, string> = {
   '/dashboard': '/hub',
   '/order-entry': '/m/orders',
   '/claims': '/m/claims',
-  '/installations': '/m/installations',
+  '/appointments': '/m/appointments',   // ปฏิทินนัดหมาย AP (/installations เก่าเด้งมาที่นี่ใน next.config.ts)
   '/customers': '/m/customers',
 }
 

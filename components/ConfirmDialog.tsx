@@ -17,6 +17,7 @@ type AskOptions = {
   okText?: string      // ข้อความปุ่มยืนยัน (ค่าตั้งต้น "ตกลง")
   cancelText?: string  // ข้อความปุ่มยกเลิก (ค่าตั้งต้น "ยกเลิก")
   danger?: boolean     // ปุ่มยืนยันสีแดง (งานลบ/ยกเลิก)
+  focusCancel?: boolean   // กด Enter = ปุ่มไม่ (ใช้กับคำถามที่ตอบ "ไม่" ปลอดภัยกว่า)
 }
 
 type Pending = AskOptions & { message: string; resolve: (ok: boolean) => void }
@@ -58,13 +59,14 @@ export function useConfirm() {
         </p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <button
+            autoFocus={!!pending.focusCancel}
             onClick={() => close(false)}
             style={{ padding: '9px 18px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--surface)', color: 'var(--ink)', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
           >
             {pending.cancelText || 'ยกเลิก'}
           </button>
           <button
-            autoFocus
+            autoFocus={!pending.focusCancel}
             onClick={() => close(true)}
             style={{ padding: '9px 18px', borderRadius: 8, border: 'none', background: pending.danger ? 'var(--red)' : 'var(--blue)', color: '#fff', cursor: 'pointer', fontSize: 13, fontWeight: 600 }}
           >

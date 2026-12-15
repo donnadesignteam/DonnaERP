@@ -13,8 +13,8 @@ import type { DbOp } from './historyOps'
 
 export type HistoryAction = {
   label: string                          // โชว์บนปุ่ม/ทูลทิป เช่น "ลบออเดอร์ #1234"
-  undo?: () => Promise<void> | void      // ไม่มี = action ที่กู้มาจากก่อนรีเฟรช (ใช้ undoOps แทน)
-  redo?: () => Promise<void> | void
+  undo?: () => unknown                   // ไม่มี = action ที่กู้มาจากก่อนรีเฟรช (ใช้ undoOps แทน) · คืน UNDO_SKIP / UNDO_RELOAD ได้ (ดูล่าง)
+  redo?: () => unknown
   undoOps?: DbOp[]                       // คำสั่ง DB ของการย้อน — มี = จำข้ามการรีเฟรชได้
   redoOps?: DbOp[]
 }
@@ -80,31 +80,34 @@ export function historySnapshot() {
   }
 }
 
-// รันทางใดทางหนึ่ง: มีฟังก์ชัน (ทำในหน้านี้) ใช้ฟังก์ชัน · ไม่มี (กู้จากก่อนรีเฟรช) รันคำสั่ง DB แล้วโหลดหน้าใหม่
-async function run(fn: (() => Promise<void> | void) | undefined, ops: DbOp[] | undefined): Promise<boolean> {
-  if (fn) { await fn(); return false }
+export const UNDO_SKIP = 'undo-skip'       // ฟังก์ชันย้อนคืนค่านี้ = ย้อนไม่ได้แล้ว (มีการแก้ต่อจากนั้น) → ทิ้งรายการนี้ แจ้งผู้ใช้
+export const UNDO_RELOAD = 'undo-reload'   // = ทำแล้ว แต่ต้องโหลดหน้าใหม่ (ย้อนของหน้าอื่น จอนี้ไม่รู้เรื่อง)
+// รันทางใดทางหนึ่ง: มีฟังก์ชัน (ทำในหน้านี้) ใช้ฟังก์ชัน · ไม่มี (กู้จากก่อนรีเฟรช) รันคำสั่ง DB แล้วโหลดหน้าใหม่ · 'skip' = ทำไม่ได้แล้ว
+async function run(fn: (() => unknown) | undefined, ops: DbOp[] | undefined): Promise<boolean | 'skip'> {
+  if (fn) { const r = await fn(); return r === UNDO_SKIP ? 'skip' : r === UNDO_RELOAD }
   if (!ops) throw new Error('รายการนี้ย้อนไม่ได้แล้ว')
   const { runOps } = await import('./historyOps')
-  await runOps(ops)
-  return true
+  return (await runOps(ops)) ? true : 'skip'
 }
+const skipError = (label: string) => new Error(`"${label}" มีการแก้ต่อจากนั้นแล้ว (คนอื่น/หน้าอื่น) — ข้ามรายการนี้ ไม่เขียนทับ`)
 
 export async function performUndo() {
   if (busy) return
   const a = undoStack.pop()
   if (!a) return
   busy = true; emit()
-  let reload = false
+  let r: boolean | 'skip' = false
   try {
-    reload = await run(a.undo, a.undoOps)
-    redoStack.push(a)
+    r = await run(a.undo, a.undoOps)
+    if (r !== 'skip') redoStack.push(a)
   } catch (e) {
     undoStack.push(a)      // ย้อนไม่สำเร็จ → คืน action กลับกอง
     throw e
   } finally {
     busy = false; emit()
   }
-  if (reload) window.location.reload()
+  if (r === 'skip') throw skipError(a.label)
+  if (r) window.location.reload()
 }
 
 export async function performRedo() {
@@ -112,17 +115,18 @@ export async function performRedo() {
   const a = redoStack.pop()
   if (!a) return
   busy = true; emit()
-  let reload = false
+  let r: boolean | 'skip' = false
   try {
-    reload = await run(a.redo, a.redoOps)
-    undoStack.push(a)
+    r = await run(a.redo, a.redoOps)
+    if (r !== 'skip') undoStack.push(a)
   } catch (e) {
     redoStack.push(a)
     throw e
   } finally {
     busy = false; emit()
   }
-  if (reload) window.location.reload()
+  if (r === 'skip') throw skipError(a.label)
+  if (r) window.location.reload()
 }
 
 export function clearHistory() { undoStack = []; redoStack = []; emit() }

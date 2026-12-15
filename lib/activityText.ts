@@ -22,6 +22,7 @@ export const CAT_COLOR: Record<string, string> = {
   'ออเดอร์': '#A87452',
   'เคลม': '#f43f5e',
   'งานติดตั้ง': '#C79A4B',
+  'นัดหมาย': '#C79A4B',   // นัดหมาย AP (sql/appointments_activity_20261211.sql)
   'สั่งซื้อ': '#5e9eff',
   'สต็อก': '#30d158',
   'ใบลา': '#9A7BA0',
@@ -53,12 +54,18 @@ export const FIELD_TH: Record<string, string> = {
   leave_type: 'ประเภทลา', order_assigned: 'ผู้รับผิดชอบ', outsource: 'สั่งนอก',
   address: 'ที่อยู่', install_status: 'สถานะติดตั้ง', printed_at: 'ปริ้นใบออเดอร์',
   shipments: 'เลขพัสดุ', packing_photos: 'รูปแพ็ค', admin_code: 'รหัสแอดมิน',
+  // นัดหมาย AP
+  appointment_datetime: 'วันนัด', done_at: 'เสร็จเมื่อ', cancelled_at: 'ยกเลิกเมื่อ', install_zone: 'โซน',
+  measure_fee: 'ค่าวัดหน้างาน', receipt_no: 'เลขใบเสร็จ', receipt_checked_at: 'เช็คใบเสร็จเมื่อ', receipt_note: 'ผลเช็คใบเสร็จ',
+  serial_no: 'เลขที่',
 }
 
 export function fmtVal(v: unknown): string {
   if (v === null || v === undefined || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'ใช่' : 'ไม่'
   if (typeof v === 'object') return 'อัปเดต' // jsonb/array เช่น รายการสินค้า
+  // วัน-เวลาแบบ ISO (วันนัด/จัดส่งเมื่อ ฯลฯ) → เวลาไทยอ่านง่าย ไม่โชว์ค่าดิบ UTC
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !isNaN(Date.parse(v))) return dateTimeLabel(v)
   const s = String(v)
   return s.length > 40 ? s.slice(0, 40) + '…' : s
 }

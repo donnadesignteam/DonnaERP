@@ -11,7 +11,8 @@ export default function GoPage() {
   const router = useRouter()
   useEffect(() => {
     const focus = new URLSearchParams(window.location.search).get('focus')
-    const base = onPhone() && !wantsDesktop() ? '/m/installations' : '/installations'
+    // 11ธ.ค.69 ปฏิทินเก่าย้ายเป็นนัดหมาย AP — มือถือหา AP จาก id งานเก่าให้ (legacy_installation_id) · คอมเปิดหน้า AP
+    const base = onPhone() && !wantsDesktop() ? '/m/appointments' : '/appointments'
     router.replace(focus ? `${base}?focus=${encodeURIComponent(focus)}` : base)
   }, [router])
 

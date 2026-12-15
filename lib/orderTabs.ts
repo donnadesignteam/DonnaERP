@@ -70,6 +70,7 @@ type TabRow = {
   entry_kind?: string | null      // ประเภทที่กดเลือกตอน "เพิ่มรายการ" (platform/outside/install/claim) — sql/add_entry_kind.sql
   order_status?: string | null
   is_installation?: boolean | null
+  appointment_id?: string | null  // IN ที่ผูกนัดหมาย AP → อยู่แท็บงานติดตั้งแท็บเดียว (user 15ธ.ค.69)
 }
 
 type DueRow = TabRow & {
@@ -186,10 +187,13 @@ export const daysColor = (d: number) => d <= 0 ? 'var(--red)' : d <= 10 ? '#C79A
 
 // แถวนี้อยู่ในแท็บที่เลือกไหม
 // ‼️ จัดส่งแล้ว/ยกเลิก → ไปอยู่แท็บของตัวเองแท็บเดียว หายจากแท็บอื่นทั้งหมด (รวมถึง "ทั้งหมด")
-export function matchQuickTab(r: TabRow, tab: QuickTab): boolean {
+// apDone = ออเดอร์ IN ที่นัดหมาย AP ติดตั้งเสร็จแล้ว (กล่องงานเสร็จ) → นับอยู่แท็บจัดส่งแล้ว เฉพาะใบที่ผลิตเสร็จ (รอติดตั้ง) · ยังผลิตไม่เสร็จค้างในรายการให้ทีมผลิตเห็น (user 11ธ.ค.69)
+// IN ผลิตเสร็จ = แพ็คแล้ว หรือ รอติดตั้ง (user 15ธ.ค.69: แอดมินไม่ติ๊กงานเสร็จ → นับแพ็คแล้วเป็นผลิตเสร็จ)
+export const inProduced = (s: string | null | undefined) => s === 'แพ็คแล้ว' || s === 'รอติดตั้ง'
+export function matchQuickTab(r: TabRow, tab: QuickTab, apDone = false): boolean {
   const p = r.platform || inferPlatform(r.order_number) || ''
   const isClaim = p.startsWith('เคลม:')
-  const isShipped = r.order_status === 'จัดส่งแล้ว'
+  const isShipped = r.order_status === 'จัดส่งแล้ว' || (apDone && inProduced(r.order_status))
   const isCancelled = r.order_status === 'ยกเลิก'
   return tab === 'shipped' ? isShipped
     : tab === 'cancelled' ? isCancelled
@@ -197,7 +201,7 @@ export function matchQuickTab(r: TabRow, tab: QuickTab): boolean {
     : (isShipped || isCancelled) ? false
     : tab === 'all' ? true
     // ช่องแพลตฟอร์มว่าง (เดาจากเลขคำสั่งซื้อไม่ได้) → ยึดประเภทที่กดเลือกตอนเพิ่มรายการ
-    : tab === 'platform' ? (!isClaim && (p ? PLATFORM_NAMES.includes(p) : r.entry_kind === 'platform'))
-    : tab === 'outside' ? (!isClaim && (p ? OUTSIDE_PLATFORMS.includes(p) : r.entry_kind === 'outside') && !r.is_installation)
-    : r.is_installation === true
+    : tab === 'platform' ? (!isClaim && !r.appointment_id && (p ? PLATFORM_NAMES.includes(p) : r.entry_kind === 'platform'))
+    : tab === 'outside' ? (!isClaim && (p ? OUTSIDE_PLATFORMS.includes(p) : r.entry_kind === 'outside') && !r.is_installation && !r.appointment_id)
+    : r.is_installation === true || !!r.appointment_id
 }

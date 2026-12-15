@@ -6,6 +6,7 @@ import Pager from '@/components/Pager'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import { withAppointments, folderSerial } from '@/lib/customerAppointments'
 import { type RawItem } from '@/lib/itemFormat'
 import { deletePackingFile, removePackingPhotoUrl } from '@/lib/packingPhotos'
 import { thaiTrackStatus } from '@/lib/trackExtract'
@@ -181,7 +182,7 @@ function CustomerFolder() {
         .select('id, serial_no, appointment_datetime, work_type, province, work_details, installation_status, price, notes')
         .or(`customer_real_name.eq.${JSON.stringify(name)},customer_id.eq.${JSON.stringify(name)}`)
         .order('appointment_datetime', { ascending: false, nullsFirst: false })
-      setInstalls((ins as CustomerInstall[]) ?? [])
+      setInstalls(await withAppointments(name, (ins as CustomerInstall[]) ?? []))   // + นัดหมาย AP
       const { data: po } = await supabase
         .from('purchase_orders')
         .select('id, order_number, items, supplier, status, notes, created_at')
@@ -328,7 +329,7 @@ function CustomerFolder() {
           {installs.map(ins => (
             <FolderItem key={ins.id}
               title={ins.work_type || 'งานติดตั้ง'}
-              tags={[ins.serial_no ? `IN${String(ins.serial_no).replace(/^IN/, '')}` : '', ins.province || '']}
+              tags={[folderSerial(ins.serial_no), ins.province || '']}
               sub={ins.appointment_datetime
                 ? `นัด ${fmtDate(ins.appointment_datetime)} ${new Date(ins.appointment_datetime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.`
                 : 'ยังไม่นัดวัน'}

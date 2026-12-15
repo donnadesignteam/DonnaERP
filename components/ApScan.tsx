@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { stampActor } from '@/lib/adminActor'
+import { syncInsWithAp, apDoneShift, unfinishedInsOf, type ApIn } from '@/lib/apCancel'
 import { readStaffSession } from '@/lib/staffSession'
 import { formatSerial } from '@/lib/serialNo'
 import { type Appointment, type ApScanAction, scanActions, scanPatch } from '@/lib/appointmentMeta'
@@ -21,6 +22,8 @@ export default function ApScan({ id }: { id: string }) {
   const [failPick, setFailPick] = useState(false)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<ApScanAction | null>(null)
+  const [warn, setWarn] = useState('')   // นัดบันทึกแล้ว แต่ปรับออเดอร์ IN ตามไม่สำเร็จ
+  const [left, setLeft] = useState<ApIn[] | null>(null)   // กดติดตั้งสำเร็จ แต่ยังมี IN ผลิตไม่เสร็จ → ถามก่อน
 
   useEffect(() => {
     supabase.from('appointments').select('*').eq('id', id).maybeSingle().then(({ data, error }) => {
@@ -38,11 +41,30 @@ export default function ApScan({ id }: { id: string }) {
     // ‼️ กันสแกนซ้อน: อัปเดตเฉพาะเมื่องาน/สถานะยังเหมือนตอนเปิดหน้า
     const { data, error } = await supabase.from('appointments').update(patch)
       .eq('id', ap.id).eq('work_type', ap.work_type).eq('status', ap.status).eq('box', ap.box).select('id')
+    if (error) { setBusy(false); setErr(error.message); return }
+    if (!data?.length) { setBusy(false); setErr('นัดหมายนี้ถูกเปลี่ยนไปแล้ว (มีคนสแกน/แก้ก่อนหน้า) — โหลดใหม่แล้วลองอีกครั้ง'); return }
+    // สแกนติดตั้งสำเร็จ → ออเดอร์ IN ที่ผลิตเสร็จเป็น "จัดส่งแล้ว" (เหมือนแอดมินเลือกติดตั้งเสร็จในปฏิทิน)
+    const shift = 'box' in patch ? apDoneShift(ap.box, String(patch.box)) : null
+    if (shift !== null) {
+      // ‼️ ปรับ IN พลาด (เน็ตหลุด) → ลองซ้ำ (ข้ามใบที่ปรับไปแล้วเอง) · ยังพลาด = บอกช่าง ไม่เงียบ (เดิมนัดเสร็จแต่ IN ค้างรอติดตั้ง ไม่มีใครรู้)
+      const by = s?.nickname || s?.code || null
+      try { await syncInsWithAp(ap.id, shift, by) }
+      catch { try { await syncInsWithAp(ap.id, shift, by) } catch (e) { setWarn(`บันทึกนัดแล้ว แต่ปรับสถานะออเดอร์ IN ไม่สำเร็จ (${(e as Error).message}) — แจ้งแอดมินให้ติ๊กในหน้าออเดอร์`) } }
+    }
     setBusy(false)
-    if (error) { setErr(error.message); return }
-    if (!data?.length) { setErr('นัดหมายนี้ถูกเปลี่ยนไปแล้ว (มีคนสแกน/แก้ก่อนหน้า) — โหลดใหม่แล้วลองอีกครั้ง'); return }
     try { navigator.vibrate?.(150) } catch {}
     setDone(action)
+  }
+
+  // ติดตั้งสำเร็จ: ยังมี IN ผลิตไม่เสร็จ → ถามก่อน (แบบเดียวกับแอดมินกดในหน้านัด) · ติดไม่ครบ = เสร็จ50%
+  //   ไม่ถาม = ใบที่ค้าง พอติ๊กงานเสร็จทีหลังจะกลายเป็น "ติดตั้งแล้ว" ทั้งที่ยังไม่ได้ไปติด และไม่มีนัดรอบสอง
+  const installOk = async () => {
+    if (!ap || busy) return
+    setBusy(true)
+    const l = await unfinishedInsOf(ap.id).catch(() => [] as ApIn[])
+    setBusy(false)
+    if (l.length) setLeft(l)
+    else run('install_ok')
   }
 
   const head = ap && (
@@ -68,7 +90,8 @@ export default function ApScan({ id }: { id: string }) {
             <div style={{ fontSize: 52 }}>{done === 'install_ok' || done === 'measure_done' ? '✅' : '🛠️'}</div>
             {head}
             <p style={{ fontSize: 17, fontWeight: 800, marginTop: 14 }}>บันทึกแล้ว: {LABEL[done]}</p>
-            {done !== 'install_ok' && <p style={{ fontSize: 13, color: '#666' }}>งานกลับเป็น "รอนัดหมาย" — แอดมินจะนัดวันใหม่</p>}
+            {done !== 'install_ok' && <p style={{ fontSize: 13, color: '#666' }}>งานกลับเป็น “รอนัดหมาย” — แอดมินจะนัดวันใหม่</p>}
+            {warn && <p style={{ fontSize: 13, color: '#C0563F', fontWeight: 700 }}>⚠️ {warn}</p>}
           </>
         ) : (
           <>
@@ -83,9 +106,17 @@ export default function ApScan({ id }: { id: string }) {
               // วัดหน้างาน / ติดตั้ง ใช้ปุ่มชุดเดียวกัน: สำเร็จ · ไม่สำเร็จ → รอแก้ / เสร็จ50%
               const m = acts[0] === 'measure_done'
               const word = m ? 'วัดหน้างาน' : 'ติดตั้ง'
-              return !failPick ? (
+              return left ? (
                 <>
-                  <button style={btn('#2F7D5B')} disabled={busy} onClick={() => run(m ? 'measure_done' : 'install_ok')}>{busy ? 'กำลังบันทึก…' : `${word}สำเร็จ`}</button>
+                  <p style={{ marginTop: 14, fontWeight: 700, color: '#C0563F' }}>⚠️ ออเดอร์ IN ยังผลิตไม่เสร็จ {left.length} ใบ: {left.map(o => `${o.serial_no || '(ไม่มีเลข)'} (${o.order_status || 'รอดำเนินการ'})`).join(', ')}</p>
+                  <p style={{ fontSize: 13, color: '#666' }}>ติดครบทุกใบแล้วจริงไหม? ถ้ายังไม่ครบ กด “ติดไม่ครบ · เสร็จ50%” แอดมินจะนัดวันมาติดที่เหลือ</p>
+                  <button style={btn('#2F7D5B')} disabled={busy} onClick={() => run('install_ok')}>{busy ? 'กำลังบันทึก…' : 'ติดครบแล้ว'}</button>
+                  <button style={btn('#9A7BA0')} disabled={busy} onClick={() => run('install_half')}>ติดไม่ครบ · เสร็จ50%</button>
+                  <button style={{ ...btn('#999'), background: 'transparent', color: '#666', fontWeight: 600 }} onClick={() => setLeft(null)}>ย้อนกลับ</button>
+                </>
+              ) : !failPick ? (
+                <>
+                  <button style={btn('#2F7D5B')} disabled={busy} onClick={() => m ? run('measure_done') : installOk()}>{busy ? 'กำลังบันทึก…' : `${word}สำเร็จ`}</button>
                   <button style={btn('#C0563F')} disabled={busy} onClick={() => setFailPick(true)}>{word}ไม่สำเร็จ</button>
                 </>
               ) : (

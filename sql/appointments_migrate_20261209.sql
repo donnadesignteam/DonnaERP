@@ -27,7 +27,7 @@ with src as (
 ), mapped as (
   select s.*,
     case
-      when s.st = 'วัดหน้างานแล้ว' then 'เสร็จ'
+      when s.st = 'วัดหน้างานแล้ว' then 'วัดหน้างานเสร็จ'
       when s.st = 'รอแก้' then 'รอแก้'
       when s.st = 'ติดตั้ง50%' then 'เสร็จ50%'
       else 'รอดำเนินการ' end as new_status,
@@ -55,13 +55,29 @@ select 'AP' || lpad(rn::text, 4, '0'),
        case when technician_type in ('ช่างร้าน', 'ช่างเหน่ง', 'ช่างบูม', 'ช่างเอ็ม', 'ช่างเบิ่ม') then technician_type end,
        nullif(address, ''), nullif(phone, ''), nullif(location_link, ''),
        nullif(concat_ws(' · ', nullif(work_details, ''), nullif(notes, ''), 'ย้ายจาก ' || serial_no), ''),
-       jsonb_build_array(jsonb_build_object('status', new_status, 'at', now(), 'by', 'ย้ายจากปฏิทินเก่า')),
+       -- จดงานเดิม (work) ไว้ในประวัติ → ใส่วันให้ AP ที่ย้ายมาแบบไม่มีวัน ระบบเดางานถูก (guessWork) ไม่กลายเป็นวัดหน้างาน (15ธ.ค.69)
+       jsonb_build_array(jsonb_build_object('status', new_status, 'at', now(), 'by', 'ย้ายจากปฏิทินเก่า',
+         'work', case when work_type = 'งานวัดหน้างาน' then 'วัดหน้างาน' else 'ติดตั้ง' end)),
        id, created_at, now()
   from numbered;
 
+-- เฉพาะแถวที่เป็น "งานติดตั้ง" — ใบที่ผูกกับงานวัดหน้างาน/งานแก้ เป็นใบเงาที่ปฏิทินสร้าง (ราคา 0 · หมวดออเดอร์ซ่อนอยู่แล้ว)
+-- ไม่ใช่ออเดอร์ IN จริง (ผูกเข้าไปแล้วขึ้นเป็น IN "(ไม่มีเลข)" ใต้ AP + เตือนผลิตไม่เสร็จตอนกดติดตั้งเสร็จ)
 update public.order_entries o set appointment_id = a.id
   from public.appointments a join public.installations i on i.id = a.legacy_installation_id
- where i.source_order_id::text = o.id::text;
+ where i.source_order_id::text = o.id::text
+   and i.work_type = 'งานติดตั้ง';
+
+-- ออเดอร์ที่ผูกแล้วยังไม่มีเลข IN (ระบบเก่าเก็บเลขไว้ที่ปฏิทิน ไม่ใช่ที่ออเดอร์) → ใช้เลข IN เดิมจากปฏิทินเก่า (15ธ.ค.69)
+--   ใส่เฉพาะช่องว่าง ไม่ทับของเดิม · ข้ามเลขที่มีออเดอร์อื่นใช้อยู่แล้ว (ตัวนับ install ตั้งต้นจากเลขปฏิทินเก่า เลขใหม่เลยไม่ชน)
+update public.order_entries o set serial_no = 'IN' || lpad(regexp_replace(i.serial_no, '\D', '', 'g'), 4, '0')
+  from public.installations i
+ where i.source_order_id::text = o.id::text
+   and i.work_type = 'งานติดตั้ง'
+   and coalesce(o.serial_no, '') = ''
+   and regexp_replace(coalesce(i.serial_no, ''), '\D', '', 'g') <> ''
+   and not exists (select 1 from public.order_entries x
+                    where x.serial_no = 'IN' || lpad(regexp_replace(i.serial_no, '\D', '', 'g'), 4, '0'));
 
 -- ตัวนับเลข AP ต่อจากที่ย้ายมา
 insert into public.serial_counters(kind, last_no)

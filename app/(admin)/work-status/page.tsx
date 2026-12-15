@@ -27,7 +27,7 @@ export default function WorkStatusPage() {
     setError('')
     const [wsRes, ordRes] = await Promise.all([
       fetchAllRows<any>(() => supabase.from('work_status').select('*').order('id', { ascending: true })),
-      fetchAllRows<any>(() => supabase.from('order_entries').select('order_number, customer_name, order_status, deadline').in('order_status', IN_PRODUCTION).order('order_number', { ascending: true }).order('id', { ascending: true })),
+      fetchAllRows<any>(() => supabase.from('order_entries').select('id, order_number, serial_no, customer_name, order_status, deadline').in('order_status', IN_PRODUCTION).order('order_number', { ascending: true }).order('id', { ascending: true })),
     ])
     if (wsRes.error || ordRes.error) {
       setError(wsRes.error?.message || ordRes.error?.message || 'โหลดข้อมูลไม่สำเร็จ')
@@ -82,8 +82,9 @@ export default function WorkStatusPage() {
                     ) : items.map(o => {
                       const isOverdue = o.deadline && new Date(o.deadline) < new Date()
                       return (
-                        <div key={o.order_number} style={{ background: 'var(--surface)', border: '1px solid rgba(255,255,255,0.8)', borderRadius: 8, padding: '14px 16px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', borderLeft: `3px solid ${color}` }}>
-                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--blue)', marginBottom: 4 }}>{o.order_number}</div>
+                        // ออเดอร์ IN/DR ไม่มีเลขคำสั่งซื้อ → ใช้ id เป็น key (เดิม key ซ้ำเป็นค่าว่าง) + โชว์เลข IN/DR แทน
+                        <div key={o.id} style={{ background: 'var(--surface)', border: '1px solid rgba(255,255,255,0.8)', borderRadius: 8, padding: '14px 16px', boxShadow: '0 1px 3px rgba(0,0,0,0.06)', borderLeft: `3px solid ${color}` }}>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--blue)', marginBottom: 4 }}>{o.order_number || o.serial_no || '—'}</div>
                           <div style={{ fontSize: 12, color: 'var(--ink)', marginBottom: 6 }}>{o.customer_name}</div>
                           {o.deadline && (
                             <div style={{ fontSize: 11, color: isOverdue ? 'var(--red)' : 'var(--ink-3)', fontWeight: isOverdue ? 600 : 400 }}>

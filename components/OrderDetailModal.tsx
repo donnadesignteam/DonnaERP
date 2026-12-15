@@ -15,6 +15,7 @@ import OrderHistory from './OrderHistory'
 import Pager from './Pager'
 import { OUTSIDE_PLATFORMS, PLATFORM_NAMES } from '@/lib/orderTabs'
 import { backdropClose } from '@/lib/backdrop'
+import { formatSerial } from '@/lib/serialNo'
 
 type Row = Record<string, unknown>
 type Item = Record<string, unknown>
@@ -29,12 +30,17 @@ const HIDE = new Set([
   'shipments', 'shipped_at', 'order_assigned', 'courier',
   // user ขอเอาออก (ติ๊ก/สถานะภายใน ไม่ช่วยตอนอ่านรายละเอียด): สถานะ · งานเสร็จ · งานติดตั้ง · ลูกค้ามารับเอง · สั่งของแล้ว · แพ็ครางแล้ว
   'status', 'is_urgent', 'is_installation', 'is_dropoff', 'is_ordered', 'rail_packed', 'rail_packed_at',
+  // IN จากนัดหมาย: เลขนัดดิบ (uuid) โชว์เป็น "นัดหมาย" (_ap) แทน · วัน/เวลานัดยึดที่ AP (ช่องเก่าเดา 9:00 ชวนเข้าใจผิด)
+  'appointment_id',
 ])
+// ช่องวันติดตั้งแบบเก่า — ซ่อนเฉพาะ IN ที่ผูกนัดหมาย
+const HIDE_IF_AP = new Set(['installation_date', 'install_time'])
 
 const EXTRA_TH: Record<string, string> = {
   entry_date: 'วันที่ลงออเดอร์', is_installation: 'งานติดตั้ง', is_dropoff: 'ลูกค้ามารับเอง',
   is_ordered: 'สั่งของแล้ว', rail_packed: 'แพ็ครางแล้ว', created_by_name: 'ผู้ลงออเดอร์',
   printed_at: 'ปริ้นใบออเดอร์เมื่อ',
+  quotation_no: 'เลขใบเสนอราคา (QT)', export_to: 'ส่งออก', _ap: 'นัดหมาย',
 }
 
 // ช่อง "ลงออเดอร์" — ตัวเลือกชุดเดียวกับหมวดออเดอร์ (ORDER_ASSIGNED ใน OrderWorkspace / installations)
@@ -125,7 +131,14 @@ export default function OrderDetailModal({ id, onClose, mobile }: { id: string; 
     supabase.from('order_entries').select('*').eq('id', id).single().then(({ data, error }) => {
       if (!alive) return
       if (error) setErr(error.message || 'โหลดข้อมูลไม่สำเร็จ')
-      else setRow(data as Row)
+      else if (!data?.appointment_id) setRow(data as Row)
+      else supabase.from('appointments').select('serial_no, work_type, appointment_datetime').eq('id', data.appointment_id).maybeSingle().then(({ data: ap }) => {
+        if (!alive) return
+        // นัดหมาย: AP0012 · ติดตั้ง 20 ธ.ค. 69 10:30 (ไม่มีวัน = รอนัดหมาย)
+        const no = ap?.serial_no ? formatSerial('appointment', Number(String(ap.serial_no).replace(/\D/g, '')) || 0) : ''
+        const when = ap?.appointment_datetime ? fmtDate(String(ap.appointment_datetime)) : 'รอนัดหมาย'
+        setRow({ ...data, _ap: ap ? [no, ap.work_type && ap.work_type !== 'รอนัดหมาย' ? ap.work_type : '', when].filter(Boolean).join(' · ') : null } as Row)
+      })
     })
     return () => { alive = false }
   }, [id])
@@ -223,6 +236,7 @@ export function OrderDetailBody({ row, afterShipping, wide }: { row: Row; afterS
   // (หมวดออเดอร์แท็บงานแพลตฟอร์มก็ไม่มีคอลัมน์นี้) · ‼️ ...-Chat / งานนอก ยังโชว์ เพราะชำระนอกแพลตฟอร์ม
   const isMarketplace = PLATFORM_NAMES.includes(String(row.platform ?? ''))
   const fields0 = Object.entries(row).filter(([k, v]) => !HIDE.has(k) && fmt(k, v) !== ''
+    && !(row.appointment_id && HIDE_IF_AP.has(k))
     && !(isMarketplace && k === 'payment_status')
     // มีชื่อแอดมินแล้ว ไม่ต้องโชว์รหัส DN ซ้ำ
     && !(k === 'admin_code' && (row.admin_name || row.created_by_name)))

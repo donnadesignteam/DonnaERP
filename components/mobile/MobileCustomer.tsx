@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
+import { withAppointments, folderSerial } from '@/lib/customerAppointments'
 import { formatItemLinesGrouped, type RawItem } from '@/lib/itemFormat'
 import { thaiTrackStatus } from '@/lib/trackExtract'
 import { carrierTrackUrl } from '@/lib/carriers'
@@ -171,7 +172,7 @@ export default function MobileCustomer() {
     } else setScans([])
 
     setClaims((c.data as Claim[]) ?? [])
-    setInstalls((i.data as Install[]) ?? [])
+    setInstalls(await withAppointments(name, (i.data as Install[]) ?? []))   // + นัดหมาย AP
     setPos((p.data as PO[]) ?? [])
     // หัวข้อในหมวด "ตามงาน" ที่แท็กออเดอร์ของลูกค้าคนนี้ — พังก็ไม่ให้ทั้งหน้าเป็น error
     try { setTopics(await topicsForOrders(((o.data as Order[]) ?? []).map(r => r.id))) } catch { setTopics([]) }
@@ -358,7 +359,7 @@ export default function MobileCustomer() {
               {installs.map(ins => (
                 <FolderItem key={ins.id}
                   title={ins.work_type || 'งานติดตั้ง'}
-                  tags={[ins.serial_no ? `IN${String(ins.serial_no).replace(/^IN/, '')}` : '', ins.province || '']}
+                  tags={[folderSerial(ins.serial_no), ins.province || '']}
                   sub={ins.appointment_datetime
                     ? `นัด ${fmtDate(ins.appointment_datetime)} ${new Date(ins.appointment_datetime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.`
                     : 'ยังไม่นัดวัน'}

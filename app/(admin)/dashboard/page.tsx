@@ -35,6 +35,7 @@ type Order = {
   platform: string | null
   courier: string | null
   is_installation: boolean
+  appointment_id?: string | null   // ออเดอร์ IN ของนัดหมาย AP
   is_urgent: boolean
   is_dropoff: boolean
   shipping_datetime: string | null
@@ -348,7 +349,7 @@ export default function DashboardPage() {
   const load = async () => {
     setError('')
     // จำไว้ในเครื่อง ขอเฉพาะใบที่เปลี่ยน (lib/rowCache.ts)
-    const cols = 'id,serial_no,order_number,customer_name,order_status,deadline,created_at,platform,courier,is_installation,is_urgent,is_dropoff,shipping_datetime,notes,updated_at,status_history'
+    const cols = 'id,serial_no,order_number,customer_name,order_status,deadline,created_at,platform,courier,is_installation,appointment_id,is_urgent,is_dropoff,shipping_datetime,notes,updated_at,status_history'
     const { data: rows, error: err } = await syncRows<Order>({
       key: 'dashboard', table: 'order_entries', select: cols, sort: byCreatedAsc,
       full: () => supabase.from('order_entries').select(cols).order('created_at', { ascending: true }).order('id', { ascending: true }),
@@ -432,7 +433,8 @@ export default function DashboardPage() {
   function daysLabel(days: number | null, o: Order): string {
     if (days === null) return 'รอกำหนด'
     if (days < 0) return `เกิน ${Math.abs(days)} วัน`
-    if (days === 0) return o.is_installation ? 'ต้องติดตั้งวันนี้' : 'ต้องจัดส่งวันนี้'
+    // IN ของนัด AP: วันที่ต้องเสร็จของออเดอร์ แยกจากวันนัดติดตั้ง (วันนัดอยู่ที่ AP) — user 13ธ.ค.69
+    if (days === 0) return o.appointment_id ? 'ต้องเสร็จวันนี้' : o.is_installation ? 'ต้องติดตั้งวันนี้' : 'ต้องจัดส่งวันนี้'
     return `${days} วัน`
   }
 
@@ -481,7 +483,8 @@ export default function DashboardPage() {
   const todayDue = stableAll.filter(o => notCancelled(o) && !DONE_STATUSES.includes(o.order_status) && effectiveISODate(o) === today).map(live)
   const overdue = stableAll.filter(o => { const iso = effectiveISODate(o); return notCancelled(o) && iso && iso < today && !DONE_STATUSES.includes(o.order_status) }).map(live)
   // งานเสร็จ (is_urgent) ที่ยังไม่ได้จัดส่ง → รอติ๊กจัดส่งใน popup
-  const toShip = stableAll.filter(o => notCancelled(o) && o.is_urgent && o.order_status !== 'จัดส่งแล้ว').map(live)
+  // ออเดอร์ IN ของนัดหมาย AP ไม่นับ — ติดตั้งแล้ว (จัดส่งแล้ว) = นัดติดตั้งเสร็จ ระบบเปลี่ยนให้เอง · ติ๊กจากตรงนี้ = ข้ามนัด (ช่างยังไม่ไป)
+  const toShip = stableAll.filter(o => notCancelled(o) && o.is_urgent && o.order_status !== 'จัดส่งแล้ว' && !o.appointment_id).map(live)
 
   // ติ๊กจัดส่งจาก popup: อัปเดตเหมือนหน้าออเดอร์ (สถานะ+shipped_at+sync work_status+ประวัติ)
   const markShipped = async (id: string) => {

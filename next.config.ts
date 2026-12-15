@@ -18,6 +18,14 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ['unpdf'],
   // ทดสอบสแกน QR จากมือถือในวง Wi-Fi เดียวกัน (http://192.168.x.x:3005) — มีผลเฉพาะ next dev
   allowedDevOrigins: ['192.168.*.*', '10.*.*.*'],
+  // ปฏิทินงานติดตั้งเก่า → ปฏิทินนัดหมาย AP (11ธ.ค.69) — หน้าเก่ายังแก้ข้อมูลได้ เปิดทิ้งไว้ = ลงนัดผิดที่ ข้อมูลสองที่ไม่ตรงกัน
+  // ‼️ โค้ดหน้าเก่ายังอยู่ (ถอยกลับ = ลบ 2 บรรทัดนี้) · permanent: false = เบราว์เซอร์ไม่จำ ถอยได้ทันที
+  async redirects() {
+    return [
+      { source: '/installations', destination: '/appointments', permanent: false },
+      { source: '/m/installations', destination: '/m/appointments', permanent: false },
+    ]
+  },
   async rewrites() {
     return [
       { source: '/rail', destination: `${RAIL}/` },

@@ -15,10 +15,12 @@ import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalize
 import { railLink } from '@/lib/rail'
 import { installSerial, formatSerial, matchSerial, serialNum } from '@/lib/serialNo'
 import { AP_TECHS } from '@/lib/appointmentMeta'
+import { activeInsOf, type ApCancelLog } from '@/lib/apCancel'
+import { readStaffSession } from '@/lib/staffSession'
 import { buildCustomerBook } from '@/lib/customerBook'
 import CustomerPickStep from '@/components/CustomerPickStep'
 import { TECH_OPTIONS } from '@/lib/techs'
-import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, sameDay, type QuickTab } from '@/lib/orderTabs'
+import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inProduced, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, sameDay, type QuickTab } from '@/lib/orderTabs'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { effShipping } from '@/lib/shipping'
 import { thaiTrackStatus } from '@/lib/trackExtract'
@@ -29,10 +31,10 @@ import ReadingNotice from '@/components/ReadingNotice'
 import { fillFabricOnEdit } from '@/lib/fabrics'
 import ProvinceSelect from '@/components/ProvinceSelect'
 import { syncWorkStatus as syncWorkStatusExact } from '@/lib/workStatusSync'
-import { recordAction } from '@/lib/history'
+import { recordAction, UNDO_SKIP } from '@/lib/history'
 import { opUpdate, opInsert, opDelete } from '@/lib/historyOps'
 import { prevOf } from '@/lib/trackedDb'
-import { stampInsert, oeUpdate, oeInsert, instUpdate, instInsert, claimUpdate } from '@/lib/adminActor'
+import { stampInsert, oeUpdate, oeInsert, instUpdate, instInsert, claimUpdate, stampActor } from '@/lib/adminActor'
 import { useConfirm } from '@/components/ConfirmDialog'
 import AnchoredMenu from '@/components/AnchoredMenu'
 import { usePrintColumns, PrintColumnPicker, PrintScopePicker, printTableHtml, type PrintCol } from '@/components/PrintColumnPicker'
@@ -47,6 +49,12 @@ import { formatOrderText, formatOrderHtml } from '@/lib/orderPrint'
 import { feeOf, feeText, itemsPreview } from '@/lib/orderMoney'
 import { takeSerialNumber } from '@/lib/serialCounter'
 import { PlatformIcon, CourierIcon, INSTALL_ICON_PATH } from '@/components/BrandMark'
+// ไอคอน+ชื่อประเภทงาน — ใช้ทั้งกล่องเลือกประเภทงาน และหัวฟอร์มกรอก
+const TYPE_META: Record<'platform' | 'outside' | 'install', [string, string]> = {
+  platform: ['งานแพลตฟอร์ม', 'M6 8.5h12l-1 11H7zM9.2 8.5V6.6a2.8 2.8 0 015.6 0v1.9'],
+  outside: ['งานนอก', 'M20 12.2c0 3.3-3.6 6-8 6-.9 0-1.8-.1-2.6-.3L5 19.5l1.2-3A5.6 5.6 0 014 12.2c0-3.3 3.6-6 8-6s8 2.7 8 6z'],
+  install: ['งานติดตั้ง', INSTALL_ICON_PATH],
+}
 import CreamSelect from '@/components/CreamSelect'
 import CreamDate from '@/components/CreamDate'
 import { pillBg, pillInk } from '@/components/OrderDetailModal'
@@ -640,6 +648,64 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       .order('created_at', { ascending: false }).limit(3000)
       .then(({ data, error: e }) => { if (!e) setApList((data ?? []) as ApLite[]) })
   }, [apPick])
+  const apDoneOf = (r: { appointment_id?: string | null }) => !!r.appointment_id && apById.get(r.appointment_id)?.box === 'done'   // ใช้คู่กับสถานะรอติดตั้ง ใน matchQuickTab
+  // ปุ่ม "＋ ออเดอร์ IN" จากป๊อปอัปนัดหมาย (/order-entry?newIn=<AP id>) → เปิดฟอร์มงานติดตั้งที่ผูก AP นั้นให้เลย (ครั้งเดียว)
+  const newInDone = useRef(false)
+  useEffect(() => {
+    if (newInDone.current || !apList.length) return
+    const id = new URLSearchParams(window.location.search).get('newIn')
+    if (!id) { newInDone.current = true; return }
+    const a = apList.find(x => x.id === id)
+    newInDone.current = true
+    window.history.replaceState(null, '', window.location.pathname)
+    if (!a) { setError('ไม่พบนัดหมายนี้'); return }
+    // ลิงก์เก่า/นัดเพิ่งถูกปิด → ไม่ผูก IN ใหม่กับนัดที่เสร็จ/ยกเลิกแล้ว (กล่องเลือก AP ก็โชว์แค่นัดที่ยังเปิด)
+    if (a.box && a.box !== 'active') { setError(`นัด ${formatSerial('appointment', serialNum(a.serial_no))} ${a.box === 'done' ? 'ติดตั้งเสร็จ' : 'ยกเลิก'}ไปแล้ว — เพิ่มออเดอร์ IN ไม่ได้ (ย้ายนัดกลับรายการปกติก่อน)`); return }
+    openAddFormFor('install', { is_installation: true, appointment_id: a.id, platform: a.platform ?? '', address: a.address ?? '', location_link: a.location_link ?? '', province: a.province ?? '' },
+      a.customer_name ?? '', a.phone ?? '')
+  }, [apList])   // eslint-disable-line react-hooks/exhaustive-deps
+  // ยกเลิก IN จนไม่เหลือ แต่นัดหมาย AP ยังค้าง → ถามยกเลิกนัดด้วย (กันช่างไปบ้านลูกค้าเปล่า) — lib/apCancel.ts
+  const askCancelEmptyAp = async (apId: string) => {
+    const { data: ap } = await supabase.from('appointments').select('id, serial_no, customer_name, box, status_history').eq('id', apId).maybeSingle()
+    if (!ap || ap.box !== 'active') return
+    const left = await activeInsOf(apId).catch(() => null)
+    if (!left || left.length) return
+    const serial = formatSerial('appointment', serialNum(ap.serial_no))
+    if (!(await ask(`นัดหมาย ${serial} ${ap.customer_name ?? ''} ไม่มีออเดอร์ IN เหลือแล้ว\nยกเลิกนัดหมายด้วยไหม?`, { okText: 'ยกเลิกนัดด้วย', cancelText: 'เก็บนัดไว้', danger: true, focusCancel: true }))) return
+    const now = new Date().toISOString()
+    const log: ApCancelLog = { status: 'ยกเลิก', at: now, by: readStaffSession()?.nickname ?? null, ins: [] }
+    const prevHist = Array.isArray(ap.status_history) ? ap.status_history : []
+    const off = { box: 'cancelled', cancelled_at: now, status_history: [...prevHist, log] }, on = { box: 'active', cancelled_at: null, status_history: prevHist }
+    const { error: e } = await supabase.from('appointments').update(stampActor({ ...off, updated_at: now })).eq('id', apId)
+    if (e) { setError('ยกเลิกนัดหมายไม่สำเร็จ: ' + e.message); return }
+    setApList(p => p.map(a => (a.id === apId ? { ...a, box: 'cancelled' } : a)))
+    recordApBox(apId, `ยกเลิกนัดหมาย ${serial}`, off, on)
+  }
+  // เอา IN กลับจากยกเลิก แต่นัดหมายยังยกเลิกอยู่ → ถามว่าเอานัดกลับมาด้วยไหม (ไม่งั้น IN ลอยอยู่ใต้นัดที่ยกเลิก)
+  const askRestoreAp = async (apId: string) => {
+    const { data: ap } = await supabase.from('appointments').select('id, serial_no, customer_name, box, cancelled_at').eq('id', apId).maybeSingle()
+    if (!ap || ap.box !== 'cancelled') return
+    const serial = formatSerial('appointment', serialNum(ap.serial_no))
+    if (!(await ask(`นัดหมาย ${serial} ${ap.customer_name ?? ''} ถูกยกเลิกอยู่\nเอานัดหมายกลับมาด้วยไหม?`, { okText: 'เอานัดกลับมาด้วย', cancelText: 'ไม่ต้อง' }))) return
+    const now = new Date().toISOString()
+    const { error: e } = await supabase.from('appointments').update(stampActor({ box: 'active', cancelled_at: null, updated_at: now })).eq('id', apId)
+    if (e) { setError('เอานัดหมายกลับไม่สำเร็จ: ' + e.message); return }
+    setApList(p => p.map(a => (a.id === apId ? { ...a, box: 'active' } : a)))
+    recordApBox(apId, `เอานัดหมาย ${serial} กลับ`, { box: 'active', cancelled_at: null }, { box: 'cancelled', cancelled_at: ap.cancelled_at ?? now })
+  }
+  // ยกเลิก/เอานัดกลับที่ถามต่อจาก IN → ลงกองประวัติด้วย: กด ↶ ย้อนการยกเลิก IN แล้วนัดไม่ค้างยกเลิกเงียบๆ (หายจากปฏิทินช่าง)
+  // กองเป็นลำดับ: ↶ ครั้งแรกย้อนนัด ครั้งถัดไปย้อน IN
+  // ‼️ ย้อน/ทำซ้ำเฉพาะตอนนัดยังอยู่กล่องเดิม — ถูกแก้ต่อไปแล้ว (เอากลับเอง/ติดตั้งเสร็จ) = ข้าม ไม่งั้นนัดติดตั้งเสร็จเด้งกลับรายการปกติ + ประวัติหาย
+  const recordApBox = (apId: string, label: string, done: Record<string, unknown>, undone: Record<string, unknown>) => {
+    const put = async (v: Record<string, unknown>, from: unknown) => {
+      const { data, error: e } = await supabase.from('appointments').update(stampActor({ ...v, updated_at: new Date().toISOString() })).eq('id', apId).eq('box', from).select('id')
+      if (e) throw e
+      if (!data?.length) return UNDO_SKIP
+      setApList(p => p.map(a => (a.id === apId ? { ...a, box: String(v.box) } : a)))
+    }
+    recordAction({ label, undo: () => put(undone, done.box), redo: () => put(done, undone.box),
+      undoOps: [opUpdate('appointments', apId, undone, 'id', { box: done.box }, true)], redoOps: [opUpdate('appointments', apId, done, 'id', { box: undone.box }, true)] })
+  }
   // เลขใบเสนอราคา → บอทเครื่องร้านดึงจาก FlowAccount (คิว flow_requests) · ระหว่างรอห้ามบันทึก
   const [qtBusy, setQtBusy] = useState(false)
   const [qtMsg, setQtMsg] = useState('')
@@ -860,6 +926,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const save = async () => {
     if (!modal) return
     if (qtBusy) { setError('รอบอทดึงใบเสนอราคาให้เสร็จก่อน แล้วค่อยบันทึก'); return }
+    if (orderParsing) { setError('รออ่านไฟล์ใบเสนอราคาให้เสร็จก่อน แล้วค่อยบันทึก'); return }
     if (modal.mode === 'add' && modal.data.is_installation && !modal.data.appointment_id) { setError('ออเดอร์งานติดตั้งต้องเลือกนัดหมาย (AP) ก่อน'); return }
     setSaving(true)
     setError('')
@@ -909,6 +976,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       courier: d.courier || null,
       is_installation: !!d.is_installation,
       ...(d.is_installation && (d.appointment_id || d.quotation_no) ? { appointment_id: d.appointment_id || null, quotation_no: d.quotation_no || null } : {}),
+      ...(!d.is_installation && d.quotation_no ? { quotation_no: d.quotation_no } : {}),   // งานนอกดึงจาก QT ก็เก็บเลขไว้
       installation_date: d.is_installation ? (d.installation_date || null) : null,
       install_time: d.is_installation ? (d.install_time || '9:00') : null,
       province: d.is_installation ? (d.province || null) : null,
@@ -987,7 +1055,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         },
         redo: async () => {
           await supabase.from('order_entries').insert(saved)
-          await syncInstallation({ ...payload, admin_name: d.admin_name || null }, saved.id)
+          // ออเดอร์ IN จาก AP ไม่มีแถวในปฏิทินเก่า — ทำซ้ำแล้วต้องไม่ไปสร้าง (เดิมสร้างแถว installations + กินเลข IN)
+          if (!(payload as Record<string, unknown>).appointment_id) await syncInstallation({ ...payload, admin_name: d.admin_name || null }, saved.id)
           if (outsourceVal) await syncOutsourcePO(saved.id, payload.customer_name, payload.order_number, outsourceVal, modalItems)
           await load()
         },
@@ -1003,6 +1072,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       // ‼️ 11ต.ค.69 ส่งเฉพาะช่องที่ต่างจากตอนเปิดกล่อง — เดิมส่งทุกช่อง ระหว่างเปิดกล่องแก้อยู่ถ้ามีคนสแกนเปลี่ยนสถานะ/ติ๊กจัดส่ง
       //    กดบันทึกแล้วค่าเก่าในกล่องทับกลับ (สถานะย้อน) · ซิงค์ปฏิทินยังใช้ payload เต็มเหมือนเดิม
       const patch: Record<string, unknown> = changedOnly(payload, orig)
+      // ย้าย IN ออกจากนัดที่ติดตั้งเสร็จแล้ว (เลือกได้แต่นัดที่ยังไม่ติดตั้ง) → ใบที่ "ติดตั้งแล้ว" ตามนัดเดิม กลับเป็นรอติดตั้ง รอนัดใหม่
+      const apMoveBack = 'appointment_id' in patch && orig?.order_status === 'จัดส่งแล้ว' && !!orig.appointment_id && apById.get(orig.appointment_id)?.box === 'done'
+      if (apMoveBack) Object.assign(patch, { order_status: 'รอติดตั้ง', shipped_at: null })
       // ‼️ maybeSingle ไม่ใช่ single — ถ้า update ไม่โดนแถวไหนเลย single() จะโยน PGRST116
       //    ("Cannot coerce the result to a single JSON object") ซึ่งแอดมินอ่านไม่รู้เรื่อง
       //    เกิดได้เมื่อแถวถูกลบไปแล้ว หรือเป็นแถวงานเคลม (id อยู่ตาราง claims ไม่ใช่ order_entries)
@@ -1014,6 +1086,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         setError('บันทึกไม่สำเร็จ: ไม่พบใบนี้ในตารางออเดอร์แล้ว — ถ้าเป็นงานเคลมให้แก้ที่หน้าเคลม (เมนู ··· → แก้ไข (ไปหน้าเคลม)) ถ้าไม่ใช่ ให้รีเฟรชหน้าแล้วลองใหม่')
         return
       }
+      if (apMoveBack && orig) { await syncWorkStatus(orig.order_number, orig.customer_name, 'รอติดตั้ง', now); await logStatus(String(d.id), 'รอติดตั้ง', now, orig.status_history) }
       // งานต่อเนื่องพลาดไม่ทำให้ใบที่บันทึกแล้วหาย — แจ้งเป็นคำเตือนแทน (เหตุผลเดียวกับตอนเพิ่มใบใหม่)
       try {
         // เป็นงานติดตั้งอยู่แล้วทั้งก่อน/หลัง → ส่งไปปฏิทินเฉพาะช่องที่แก้ (ไม่ทับวันนัด/หมายเหตุที่ปฏิทินหรือบอทไลน์เพิ่งแก้)
@@ -1059,6 +1132,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         undoOps: [opInsert('order_entries', row)],
         redoOps: [opDelete('order_entries', id)],
       })
+      // ลบ IN ใบสุดท้ายของนัด → ถามยกเลิกนัดด้วย เหมือนยกเลิก IN ใบสุดท้าย (user 15ธ.ค.69)
+      if (row?.appointment_id) await askCancelEmptyAp(row.appointment_id)
     } catch (e) {
       setError(`ลบไม่สำเร็จ: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -1140,6 +1215,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         undoOps: [opInsert('order_entries', deleted)],
         redoOps: [opDelete('order_entries', ids)],
       })
+      for (const apId of new Set(deleted.map(r => r.appointment_id).filter(Boolean) as string[])) await askCancelEmptyAp(apId)
     } catch (e) {
       setError(`ลบไม่สำเร็จ: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -1190,7 +1266,16 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       return true
     }
     // ติ๊ก Drop-off = ประทับเวลาไว้ด้วย (ใช้จับใบที่ดรอปแล้วเกิน 24 ชม. แต่ยังไม่ติ๊กจัดส่ง) · ติ๊กออก = ล้างเวลา
-    const extra = field === 'is_dropoff' ? { dropoff_at: value ? now : null } : {}
+    const extra: Record<string, unknown> = field === 'is_dropoff' ? { dropoff_at: value ? now : null } : {}
+    // IN ของนัดที่ติดตั้งเสร็จแล้ว ตั้งเป็นรอติดตั้ง (เลือกในช่องสถานะ / ↶ ย้อนยกเลิก) → จัดส่งแล้วเลย แบบเดียวกับติ๊กงานเสร็จ ไม่ค้างรอติดตั้ง
+    const apRow = field === 'order_status' ? rows.find(r => r.id === id && r.appointment_id) : undefined
+    if (apRow?.appointment_id) {
+      if (value === 'รอติดตั้ง') {
+        const { data: ap } = await supabase.from('appointments').select('box').eq('id', apRow.appointment_id).maybeSingle()
+        if (ap?.box === 'done') { value = 'จัดส่งแล้ว'; extra.shipped_at = now }
+      }
+      if (value !== 'จัดส่งแล้ว' && value !== 'ยกเลิก') extra.shipped_at = null   // ถอยจากติดตั้งแล้ว (เช่น ↶) → ล้างวันติดตั้ง (ไม่ดูแถวในจอ — ↶ ใช้แถวชุดเก่า)
+    }
     let { error: err } = await oeUpdate({ [field]: value, ...extra, updated_at: now }).eq('id', id)
     // ยังไม่ได้รัน sql/add_dropoff_at.sql → ลองใหม่แบบไม่มีคอลัมน์ใหม่ ไม่ให้ติ๊ก Drop-off พังทั้งช่อง
     if (err && field === 'is_dropoff') ({ error: err } = await oeUpdate({ [field]: value, updated_at: now }).eq('id', id))
@@ -1216,7 +1301,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     if (!ok) return
     const what = field === 'order_status' ? 'สถานะ' : 'ข้อมูล'
     recordAction({
-      label: `แก้${what} ${row?.order_number || row?.customer_name || ''}`,
+      label: `แก้${what} ${(row?.appointment_id && row.serial_no) || row?.order_number || row?.customer_name || ''}`,   // IN จากนัด: ชื่อลูกค้าซ้ำกันทุกใบของนัด → ใช้เลข IN
       undo: async () => { await applyField(id, field, old); await load() },
       redo: async () => { await applyField(id, field, value); await load() },
       // หลังรีเฟรช: แก้ค่ากลับตรงๆ (งานเคลมที่โชว์ปนอยู่ เขียนตาราง claims ตามช่องที่จับคู่กันไว้)
@@ -1239,7 +1324,22 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
 
   // คอลัมน์สถานะ: dropdown เลือกสถานะ (เปลี่ยนสถานะย้อนได้ด้วยปุ่มเลิกทำ ↶ รวมของทั้งเว็บ)
   const statusCell = (r: Entry) => {
-    const flow = r.is_installation ? INSTALL_STATUSES : PROD_STATUSES
+    // IN ที่มาจากนัดหมาย AP: สถานะงาน = ขั้นผลิต + รอติดตั้ง (ผลิตเสร็จ) · ติดตั้งแล้วหรือยังดูที่นัดหมาย (user 11ธ.ค.69)
+    // นัดหมายถูกยกเลิก (ลูกค้ารับของเอง/ส่งพัสดุแทน) → เลือก "จัดส่งแล้ว" ได้ ไม่งั้น IN ค้างในรายการตลอด
+    const apCancelled = !!r.appointment_id && apById.get(r.appointment_id)?.box === 'cancelled'
+    const flow = r.is_installation
+      ? (r.appointment_id && !apCancelled ? INSTALL_STATUSES.filter(s => s !== 'จัดส่งแล้ว') : INSTALL_STATUSES)
+      : PROD_STATUSES
+    const instLabel = r.is_installation && !apCancelled   // งานติดตั้ง: จัดส่งแล้ว โชว์เป็น "ติดตั้งแล้ว" (ยกเว้น IN ที่นัดถูกยกเลิก = ส่งของจริง)
+    // IN ของนัดที่ติดตั้งเสร็จแล้ว (จัดส่งแล้ว · หรือรอติดตั้งของเก่าก่อนมีระบบเปลี่ยนให้) → ป้าย "ติดตั้งแล้ว" (กดเปลี่ยนไม่ได้ — ย้อนต้องไปย้ายนัดกลับที่ปฏิทินนัดหมาย)
+    if (r.appointment_id && !apCancelled && (r.order_status === 'จัดส่งแล้ว' || (inProduced(r.order_status) && apDoneOf(r)))) return (
+      <td style={{ padding: '8px 14px' }}>
+        <div style={{ display: 'inline-block' }}>
+          <span className="dn-pill ow-pill" title="นัดหมายติดตั้งเสร็จแล้ว — ดูที่ปฏิทินนัดหมาย" style={{ color: pillInk('จัดส่งแล้ว'), background: pillBg('จัดส่งแล้ว'), display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>ติดตั้งแล้ว</span>
+          <div aria-hidden style={{ fontSize: 10, marginTop: 2, visibility: 'hidden' }}> </div>
+        </div>
+      </td>
+    )
     // 13ก.ย.69 เอาวันเวลาที่เปลี่ยนสถานะใต้ป้ายออก (user ขอ) — ดูย้อนหลังได้ในป๊อปอัปรายละเอียดออเดอร์ (ไทม์ไลน์)
     // 20ก.ย.69 เอาวันเวลาที่สแกนกลับมาไว้ใต้ป้าย (user ขอ — ไม่ต้องเอาเมาส์จ่อ)
     return (
@@ -1247,10 +1347,10 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         {/* กล่องนี้หดตามความกว้างป้าย — วันเวลาข้างล่างเลยอยู่กึ่งกลางป้ายพอดี */}
         <div style={{ display: 'inline-block' }}>
         {/* ป้ายหน้าตาเดียวกับหน้าภาพรวม (.dn-pill: กว้าง 100 · ตัวน้ำตาลเข้ม · พื้นสีตามขั้นจาก pillBg) — กดแล้วเลือกสถานะได้ */}
-        <CreamSelect value={r.order_status || ''} onChange={v => (r.is_installation && v === 'จัดส่งแล้ว' ? handleInstallStatus(r, 'ติดตั้งแล้ว') : updateField(r.id, 'order_status', v))}
+        <CreamSelect value={r.order_status || ''} onChange={v => (apCancelled && v === 'จัดส่งแล้ว' ? toggleShipped(r.id, true) : r.is_installation && v === 'จัดส่งแล้ว' ? handleInstallStatus(r, 'ติดตั้งแล้ว') : updateField(r.id, 'order_status', v))}
           className="dn-pill ow-pill" style={{ color: pillInk(r.order_status || ''), background: pillBg(r.order_status || '') }} menuMinWidth={170}
-          options={flow.map(s => ({ value: s, label: r.is_installation && s === 'จัดส่งแล้ว' ? 'ติดตั้งแล้ว' : s, color: PROD_STATUS_COLOR[s] }))}
-          renderValue={o => <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>{o?.label ?? ((r.is_installation && r.order_status === 'จัดส่งแล้ว' ? 'ติดตั้งแล้ว' : r.order_status) || '—')}</span>} />
+          options={flow.map(s => ({ value: s, label: instLabel && s === 'จัดส่งแล้ว' ? 'ติดตั้งแล้ว' : s, color: PROD_STATUS_COLOR[s] }))}
+          renderValue={o => <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>{o?.label ?? ((instLabel && r.order_status === 'จัดส่งแล้ว' ? 'ติดตั้งแล้ว' : r.order_status) || '—')}</span>} />
         {/* วันเวลาที่สแกนเข้าสถานะนี้ — บรรทัดนี้ต้องมีเสมอ (แถวที่ยังไม่มีประวัติใช้บรรทัดเปล่า) ไม่งั้นแต่ละแถวสูงไม่เท่ากัน */}
         <div aria-hidden={!statusScanAt(r)} style={{ fontSize: 10, color: '#A8744F', fontWeight: 600, marginTop: 2, whiteSpace: 'nowrap', textAlign: 'center', visibility: statusScanAt(r) ? 'visible' : 'hidden' }}>
           {statusScanAt(r) || ' '}
@@ -1303,6 +1403,10 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     setRows(prev => prev.map(r => r.id === id ? { ...r, ...patch } as Entry : r))
   }
 
+  const prevProdStatus = (hist: unknown) => {
+    const list = Array.isArray(hist) ? (hist as { status?: string }[]) : []
+    return [...list].reverse().find(h => h.status && h.status !== 'รอติดตั้ง' && h.status !== 'ยกเลิก' && h.status !== 'จัดส่งแล้ว')?.status || 'รอดำเนินการ'
+  }
   const toggleDone = async (id: string, checked: boolean) => {
     const row = rows.find(r => r.id === id)
     const now = new Date().toISOString()
@@ -1316,9 +1420,19 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       window.scrollTo(window.scrollX, sy)
       return
     }
-    const updates = checked
-      ? { is_urgent: true, order_status: row?.is_installation ? 'รอติดตั้ง' : 'รอจัดส่ง', done_at: now, updated_at: now }
-      : { is_urgent: false, order_status: 'รอดำเนินการ', done_at: null, updated_at: now }
+    // IN ของนัดที่ติดตั้งเสร็จไปแล้ว (ติ๊กงานเสร็จทีหลัง) → จัดส่งแล้วเลย ไม่ค้างรอติดตั้ง (เช็คจากฐาน — apList ไม่ realtime)
+    let apInstalled = false
+    if (checked && row?.appointment_id) {
+      const { data: ap } = await supabase.from('appointments').select('box, serial_no').eq('id', row.appointment_id).maybeSingle()
+      apInstalled = ap?.box === 'done'
+      // ‼️ นัดปิดไปแล้ว แต่ใบนี้เพิ่งผลิตเสร็จ (เอากลับจากยกเลิกหลังติดตั้ง / ช่างกดติดตั้งสำเร็จทั้งที่ใบนี้ยังไม่เสร็จ) → ถามก่อน
+      //   เดิมขึ้น "ติดตั้งแล้ว" ทันทีทั้งที่ยังไม่มีใครไปติด และไม่มีนัดค้างให้เห็น · ติ๊กช้า (ติดไปแล้วแต่ลืมติ๊ก) = กดติดตั้งแล้ว
+      if (apInstalled && !(await ask(`นัด ${formatSerial('appointment', serialNum(ap?.serial_no))} ติดตั้งเสร็จไปแล้ว\nใบนี้ติดตั้งไปพร้อมนัดนั้นแล้วใช่ไหม?\n\nยังไม่ได้ติด → ไปหน้านัดหมาย แท็บงานเสร็จ เปลี่ยนสถานะนัดเป็น "เสร็จ50%" แล้วใส่วันนัด จากนั้นค่อยกลับมาติ๊กใบนี้`, { okText: 'ติดตั้งแล้ว', cancelText: 'ยังไม่ได้ติด' }))) return
+    }
+    const updates: Record<string, unknown> & { order_status: string } = checked
+      ? { is_urgent: true, order_status: apInstalled ? 'จัดส่งแล้ว' : row?.is_installation ? 'รอติดตั้ง' : 'รอจัดส่ง', done_at: now, updated_at: now, ...(apInstalled ? { shipped_at: now } : {}) }
+      // IN จากนัดหมาย AP: เอาติ๊กออก → กลับสถานะผลิตก่อนหน้า (เช่น แพ็คแล้ว) ไม่รีเซ็ตเป็นรอดำเนินการ
+      : { is_urgent: false, order_status: row?.appointment_id ? prevProdStatus(row.status_history) : 'รอดำเนินการ', done_at: null, updated_at: now, ...(row?.appointment_id ? { shipped_at: null } : {}) }
     const { error: err } = await oeUpdate(updates).eq('id', id)
     if (!err) {
       if (row) {
@@ -1336,6 +1450,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const toggleShipped = async (id: string, checked: boolean) => {
     const row = rows.find(r => r.id === id)
     const now = new Date().toISOString()
+    // IN ผูกนัดที่ยังไม่ยกเลิก → จัดส่ง/ติดตั้งแล้วเปลี่ยนตาม AP เท่านั้น (กันติ๊กข้ามนัด · user 15ธ.ค.69)
+    if (row?.appointment_id && apById.get(row.appointment_id)?.box !== 'cancelled') { setError('ออเดอร์นี้ผูกนัดหมาย AP — จัดส่ง/ติดตั้งแล้วเปลี่ยนตามนัด ไปกดที่ปฏิทินนัดหมาย'); return }
     if (row && isClaimEntry(row)) {
       const st = checked ? 'ส่งแล้ว' : 'แพ็คแล้ว'
       const { error: cErr } = await claimUpdate({ status: st, shipped_at: checked ? now : null, updated_at: now }).eq('id', id)
@@ -1943,7 +2059,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     const matchSearch = (r.customer_name ?? '').toLowerCase().includes(searchLc) ||
       (r.order_number ?? '').toLowerCase().includes(searchLc) ||
       // เลขที่ใบ: DR (งานนอก) / DM (เคลม) อยู่ในแถว · IN (งานติดตั้ง) อยู่ในแถวปฏิทินที่ผูกกับใบนี้
-      (searching && (matchSerial(r.serial_no, search) || matchSerial(installSerial(instMeta[r.id]?.serial_no), search)))
+      (searching && (matchSerial(r.serial_no, search) || matchSerial(installSerial(instMeta[r.id]?.serial_no), search)
+        // เลขนัด AP (โชว์ในคอลัมน์ AP / ใบ QR ของช่าง) → เจอ IN ทุกใบของนัดนั้น · ต้องพิมพ์ AP นำหน้า (เลขเปล่ากันปนกับ DR/IN)
+        || (!!r.appointment_id && /^\s*ap/i.test(search) && matchSerial(apById.get(r.appointment_id)?.serial_no, search))))
     const matchStatus = statusFilters.length === 0 || statusFilters.includes(r.order_status ?? '')
     const matchPlatform = platformFilters.length === 0 || platformFilters.includes(r.platform ?? '')
     const matchCourier = courierFilters.length === 0 || courierFilters.includes(r.courier ?? '')
@@ -1962,7 +2080,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     // ‼️ ค้นหา = ค้นเฉพาะแท็บที่เลือกอยู่ (เดิมข้ามตัวกรองแท็บ ทำให้อยู่แท็บงานติดตั้ง/งานนอก
     //    แล้วค้นเจองานแท็บอื่นโผล่ปนมา) — จะค้นทุกงานให้กดแท็บ "ทั้งหมด"
     //    ค้นในแท็บ "ทั้งหมด" = เจอทุกใบรวมจัดส่งแล้ว/ยกเลิกด้วย (แต่ตอนไม่ได้ค้น แท็บนี้ยังไม่โชว์ 2 กลุ่มนั้นเหมือนเดิม)
-    const matchQuick = (searching && quickFilter === 'all') || matchQuickTab(r, quickFilter as QuickTab)
+    const matchQuick = (searching && quickFilter === 'all') || matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r))
     const matchIncomplete = !incompleteFilter || (!r.items || r.items.length === 0 || !r.deadline || r.price == null || !r.customer_name || (OUTSIDE_PLATFORMS.includes(r.platform ?? '') && assignedOf(r.order_assigned) === 'รออัพเดท') || ((OUTSIDE_PLATFORMS.includes(r.platform ?? '') || r.is_installation) && (!r.payment_status || r.payment_status === 'ยังไม่ชำระ')))
     const matchUnprinted = !unprintedFilter || !r.printed_at
     const matchPrintedPending = !printedPendingFilter || isPrintedPending(r)
@@ -2102,11 +2220,24 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     }
   })
 
+  // ‼️ ปิดกล่องระหว่างบอทดึง QT / อ่าน PDF → ผลที่มาทีหลังต้องทิ้ง (เดิมไปกรอกใส่กล่องใบถัดไป + ปุ่มบันทึกโดนกันค้างถึง 3 นาที)
+  //    เปิด/ปิดกล่องแต่ละครั้งขยับเลขนี้ — งานที่เริ่มตอนเลขเก่าไม่แตะฟอร์มอีก
+  const parseSeq = useRef(0)
+  const modalOpen = !!modal
+  useEffect(() => {
+    if (modalOpen) return
+    parseSeq.current++
+    setQtBusy(false)
+    setOrderParsing(false)
+  }, [modalOpen])
+
   // แปลงข้อความ (จากช่องวางข้อความ หรือจาก PDF ใบเสนอราคา) → กรอกลงฟอร์ม
-  const parseOrderText = async (text: string) => {
+  // คืน true = แปลงสำเร็จ (พลาด = ขึ้น orderParseError แล้วคืน false) · seq = กล่องที่สั่ง (ปิดไปแล้ว = ไม่กรอก คืน false)
+  const parseOrderText = async (text: string, seq?: number): Promise<boolean> => {
     try {
       const res = await fetch('/api/parse-order', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) })
       const data = await res.json()
+      if (seq !== undefined && seq !== parseSeq.current) return false
       if (!res.ok || data.error) throw new Error(data.error || 'แปลงไม่สำเร็จ')
       const o = data.order || {}
       // ‼️ ไม่เติม customer_name จาก AI — ชื่อลูกค้าเลือกจากทะเบียนในขั้นแรกแล้ว (กัน AI อ่านชื่อเพี้ยนจนโฟลเดอร์ลูกค้าแตก)
@@ -2115,8 +2246,9 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       if (o.deadline) set('deadline', String(o.deadline))
       if (o.price != null && o.price !== '') set('price', String(o.price))
       // ค่าส่ง → งานนอก · ค่าติดตั้ง → งานติดตั้ง (ช่องในฟอร์มมีตามประเภทงาน)
-      const fee = addType === 'install' ? o.install_fee : o.ship_fee
-      if (fee != null && fee !== '') set(addType === 'install' ? 'install_fee' : 'ship_fee', String(fee))
+      // ‼️ ใช้ isInstallForm (แก้ไขออเดอร์ติดตั้งเดิม addType ไม่ใช่ install → ค่าติดตั้งเคยไม่ลงช่อง)
+      const fee = isInstallForm ? o.install_fee : o.ship_fee
+      if (fee != null && fee !== '') set(isInstallForm ? 'install_fee' : 'ship_fee', String(fee))
       if (o.payment_status) set('payment_status', String(o.payment_status))
       if (o.notes) set('notes', String(o.notes))
       // บริษัทจัดส่งท้ายออเดอร์แพลตฟอร์ม — กรอกให้เฉพาะที่ตรงกับตัวเลือกในระบบ (กันชื่อแปลกๆ ทำให้ช่องว่างเปล่า)
@@ -2124,8 +2256,10 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       if (o.address) set('address', String(o.address))
       if (o.phone) set('phone', String(o.phone))
       if (Array.isArray(o.items) && o.items.length) setModalItems(o.items)
+      return true
     } catch (e: unknown) {
       setOrderParseError(e instanceof Error ? e.message : 'เกิดข้อผิดพลาด')
+      return false
     }
   }
 
@@ -2134,46 +2268,59 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const fetchQuotation = async () => {
     const no = String(modal?.data.quotation_no ?? '').trim().toUpperCase()
     if (!/^QT\d{6,}$/.test(no)) { setQtMsg('เลขใบเสนอราคาต้องเป็นแบบ QT2026120019'); return }
+    const seq = parseSeq.current
+    const live = () => seq === parseSeq.current   // กล่องที่สั่งยังเปิดอยู่
     setQtBusy(true); setQtMsg('ส่งคำขอให้บอทเครื่องร้าน…')
     try {
       const { data: req, error: e1 } = await supabase.from('flow_requests').insert({ kind: 'qt', doc_no: no }).select('id').single()
       if (e1 || !req) throw new Error(e1?.message || 'ส่งคำขอไม่สำเร็จ')
+      if (!live()) return
       setQtMsg('รอบอทดึงข้อมูลจาก FlowAccount… (ไม่เกินราว 1 นาที)')
       type FlowRes = { status: string; result: { text?: string } | null; error: string | null }
       let row: FlowRes | null = null as FlowRes | null
       for (let i = 0; i < 90; i++) {   // รอสูงสุด ~3 นาที
         await new Promise(r => setTimeout(r, 2000))
+        if (!live()) return   // ปิดกล่องแล้ว → เลิกรอ
         const { data } = await supabase.from('flow_requests').select('status, result, error').eq('id', (req as { id: string }).id).maybeSingle()
         if (data && data.status !== 'pending') { row = data as FlowRes; break }
       }
+      if (!live()) return
       if (!row) throw new Error('บอทยังไม่ตอบ — เครื่องร้านอาจปิดอยู่ หรือ extension ไม่ได้เปิด')
       if (row.status === 'error' || !row.result?.text) throw new Error(row.error || 'ไม่พบใบเสนอราคานี้ใน FlowAccount')
       setQtMsg('ได้ข้อมูลแล้ว กำลังแปลงรายการ…')
       setOrderParseError('')
-      await parseOrderText(row.result.text)
+      const ok = await parseOrderText(row.result.text, seq)
+      if (!live()) return
+      if (!ok) throw new Error('แปลงรายการไม่สำเร็จ — ลองดึงใหม่ หรืออัปโหลดไฟล์ PDF แทน')
       setQtMsg(`ดึงรายการจาก ${no} แล้ว — ตรวจรายการก่อนบันทึก`)
     } catch (e) {
-      setQtMsg('ดึงไม่สำเร็จ: ' + (e instanceof Error ? e.message : String(e)))
+      if (live()) setQtMsg('ดึงไม่สำเร็จ: ' + (e instanceof Error ? e.message : String(e)))
     } finally {
-      setQtBusy(false)
+      if (live()) setQtBusy(false)
     }
   }
 
   // ดรอปไฟล์ PDF ใบเสนอราคา (งานนอก/งานติดตั้ง) → ดึงข้อความออกมาใส่ช่องวางข้อความ แล้วแปลงกรอกฟอร์มให้เลย
   const handleQuotePdf = async (file: File) => {
     if (!/\.pdf$/i.test(file.name)) { setOrderParseError('รองรับเฉพาะไฟล์ .pdf'); return }
+    const seq = parseSeq.current
+    const live = () => seq === parseSeq.current   // ปิดกล่องระหว่างอ่าน → ไม่กรอกผลใส่กล่องใบอื่น
     setOrderParsing(true); setOrderParseError('')
     try {
       const fd = new FormData()
       fd.append('file', file)
       const res = await fetch('/api/parse-pdf', { method: 'POST', body: fd })
       const data = await res.json()
+      if (!live()) return
       if (!res.ok || data.error) throw new Error(data.error || 'อ่านไฟล์ไม่สำเร็จ')
-      await parseOrderText(data.text)
+      // ใบเสนอราคา FlowAccount มีเลข QT ในไฟล์ → ใส่ช่องเลขใบเสนอราคาให้ (ออเดอร์ IN)
+      const qt = String(data.text ?? '').match(/QT\d{6,}/)?.[0]
+      if (qt) set('quotation_no', qt)
+      if ((await parseOrderText(data.text, seq)) && qt && live()) setQtMsg(`อ่านไฟล์ ${file.name} แล้ว — ตรวจรายการก่อนบันทึก`)
     } catch (e: unknown) {
-      setOrderParseError(e instanceof Error ? e.message : 'เกิดข้อผิดพลาด')
+      if (live()) setOrderParseError(e instanceof Error ? e.message : 'เกิดข้อผิดพลาด')
     } finally {
-      setOrderParsing(false)
+      if (live()) setOrderParsing(false)
     }
   }
 
@@ -2474,7 +2621,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     setQtMsg('')
   }
   // แท็บไหนติดไฟอยู่ — หน้า "วาง Copy" ไม่มีปุ่มแล้ว แต่เป็นหน้าที่โชว์ผลหลังวางไฟล์ จึงนับเป็นแท็บ Drop ไฟล์
-  const tabOn = (t: 'form' | 'paste' | 'file') => modalTab === t || (t === 'file' && modalTab === 'paste')
+  const tabOn = (t: 'form' | 'paste' | 'file') => modalTab === t || (t === 'form' && (addType === 'install' || addType === 'outside')) || (t === 'file' && modalTab === 'paste')
 
   const openAddForm = (name: string, phone: string) => {
     if (!custStep) return
@@ -2525,7 +2672,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   //    (เดิมแก้วันนัด/ลูกค้า/เบอร์/จังหวัด/Maps/หมายเหตุ/แพลตฟอร์ม ตรงตาราง แล้วปฏิทินไม่ขยับตาม)
   // กติกาแปลงช่องอยู่ที่ lib/installOrderSync.ts (installPatchFromOrder) — ทางกลับคือ orderPatchFromInstall
   const pushToInstall = async (row: Entry | undefined, patch: Record<string, unknown>) => {
-    if (!row?.is_installation) return
+    if (!row?.is_installation || row.appointment_id) return   // IN จากนัดหมาย AP ไม่ใช้ปฏิทินเก่า (เหมือน syncInstallation)
     const instPatch = installPatchFromOrder(patch, { ...row, ...patch } as Record<string, unknown>)
     if (!Object.keys(instPatch).length) return
     instPatch.updated_at = new Date().toISOString()
@@ -2623,7 +2770,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
         if (r.order_status === 'เสร็จสิ้น') return 'เสร็จสิ้น'
         const d = daysOf(r)
         if (d === null) return 'รอกำหนด'
-        return d === 0 && colTabKey === 'install' ? 'ต้องติดตั้งวันนี้' : daysLabel(d)
+        // IN ของนัด AP: deadline = วันที่ออเดอร์ต้องเสร็จ แยกจากวันนัดติดตั้ง (user 13ธ.ค.69 ไม่ให้รวมกัน)
+        return d === 0 && r.appointment_id ? 'ต้องเสร็จวันนี้' : d === 0 && colTabKey === 'install' ? 'ต้องติดตั้งวันนี้' : daysLabel(d)
       },
       serial: r => esc(instMeta[r.id]?.serial_no || '-'),
       deadline: r => {
@@ -2877,7 +3025,51 @@ ${body}
     )
   }
 
-  const sel = (label: string, key: string, options: string[]) => (
+  // หัวฟอร์ม = ไอคอน + ชื่อประเภทงาน (ชุดเดียวกับกล่อง "เพิ่มรายการ → เลือกประเภทงาน") user 11ธ.ค.69
+  const formKind: 'platform' | 'outside' | 'install' | null = !modal ? null
+    : modal.mode === 'add' ? (addType === 'platform' || addType === 'outside' || addType === 'install' ? addType : null)
+    : modal.data.is_installation ? 'install' : OUTSIDE_PLATFORMS.includes(modal.data.platform ?? '') ? 'outside' : 'platform'
+  const kindLabel = (k: typeof formKind, iconColor: string, size = 18) => {
+    if (!k) return null
+    const [label, path] = TYPE_META[k]
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={iconColor} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d={path} /></svg>
+        {label}
+      </span>
+    )
+  }
+
+  // หัวหมวดในฟอร์มงานติดตั้ง IN (หน้าตาเดียวกับฟอร์มนัดหมาย)
+  const isInstallForm = !!modal && (modal.mode === 'add' ? addType === 'install' : !!modal.data.is_installation)
+  // ฟอร์มจัดหมวด (ลูกค้า/จัดส่ง/กำหนดงาน/รายการ/ยอดเงิน/อื่นๆ) — งานแพลตฟอร์ม/งานนอก/งานติดตั้ง · เคลมยังแบบเดิม (user 11ธ.ค.69)
+  const secForm = isInstallForm || formKind === 'platform' || formKind === 'outside'
+  const secLbl: React.CSSProperties = secForm ? { fontSize: 11, color: 'var(--ink-3)', display: 'block', marginBottom: 4 } : { fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }
+  const formHead = (t: string, inline = false) => (
+    <div style={{ fontSize: 12.5, fontWeight: 700, color: '#8A5C3A', margin: inline ? 0 : '6px 0 8px', gridColumn: '1 / -1' }}>{t}</div>
+  )
+
+  // ช่องกรอกงานติดตั้ง IN — ถอดแบบจากฟอร์มนัดหมาย (app/(admin)/appointments/page.tsx: fld/inp/sel) ให้หน้าตาเหมือนกันทุกจุด
+  const apFld = (label: string, node: React.ReactNode, full = false) => (
+    <div style={{ marginBottom: 12, ...(full ? { gridColumn: '1 / -1' } : {}) }}>
+      <label style={{ fontSize: 11, color: 'var(--ink-3)', display: 'block', marginBottom: 4 }}>{label}</label>
+      {node}
+    </div>
+  )
+  const apInpStyle: React.CSSProperties = { width: '100%', border: '1px solid var(--border)', borderRadius: 7, padding: '7px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }
+  const apVal = (key: string) => String(modal?.data[key as keyof typeof modal.data] ?? '')
+  const apInp = (label: string, key: string, type = 'text', full = false, optional = false) => apFld(label,
+    <input type={type} value={apVal(key)} onChange={e => set(key, e.target.value)} style={apInpStyle}
+      data-missing={optional || apVal(key).trim() ? undefined : ''} />, full)
+  const apSel = (label: string, key: string, opts: string[], optional = false, emptyLabel = '— เลือก —') => apFld(label,
+    <select value={apVal(key)} onChange={e => set(key, e.target.value)} style={apInpStyle}
+      data-missing={optional || apVal(key).trim() ? undefined : ''}>
+      {emptyLabel && <option value="">{emptyLabel}</option>}
+      {apVal(key) && !opts.includes(apVal(key)) && <option>{apVal(key)}</option>}
+      {opts.map(o => <option key={o}>{o}</option>)}
+    </select>)
+
+  const sel = (label: string, key: string, options: string[], optional = false) => (
     <div style={{ marginBottom: 14 }}>
       <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>{label}</label>
       {/* ❗ CreamSelect — เมนูของ <select> เป็นของระบบปฏิบัติการ แต่งสี/ใส่อนิเมชั่นไม่ได้ */}
@@ -2886,7 +3078,7 @@ ${body}
         style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--cream-2)',
           border: '1px solid var(--border-2)', borderRadius: 12, padding: '9px 12px', fontSize: 13,
           cursor: 'pointer', fontFamily: 'inherit', boxSizing: 'border-box', textAlign: 'left',
-          ...(String(modal?.data[key as keyof typeof modal.data] ?? '').trim() ? {} : MISSING_STYLE) }}
+          ...(optional || String(modal?.data[key as keyof typeof modal.data] ?? '').trim() ? {} : MISSING_STYLE) }}
         renderValue={o => (<>
           <span className="cs-value" style={{ flex: 1, color: o?.value ? 'var(--ink)' : 'var(--ink-4)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {o?.label ?? '— เลือก —'}
@@ -2978,7 +3170,7 @@ ${body}
       <div style={{ display: 'flex', gap: 10, marginBottom: 18, alignItems: 'center', flexWrap: 'wrap' }}>
         {scope === 'orders' && ([['all', 'ทั้งหมด'], ['platform', 'งานแพลตฟอร์ม'], ['outside', 'งานนอก'], ['install', 'งานติดตั้ง'], ['claim', 'งานเคลม'], ['shipped', 'จัดส่งแล้ว'], ['cancelled', 'ยกเลิก']] as [typeof quickFilter, string][]).map(([val, label]) => {
           const on = quickFilter === val
-          const n = scopedRows.filter(r => !nonOrderIds.has(r.id) && matchQuickTab(r, val as QuickTab)).length   // ตรงกับจำนวนแถวในแท็บ (ทั้งหมด = ไม่รวมจัดส่งแล้ว/ยกเลิก) · ไม่นับใบที่ซ่อนเพราะเป็นงานวัดหน้างานในปฏิทิน (เดิมตัวเลขเกินแถวจริง)
+          const n = scopedRows.filter(r => !nonOrderIds.has(r.id) && matchQuickTab(r, val as QuickTab, apDoneOf(r))).length   // ตรงกับจำนวนแถวในแท็บ (ทั้งหมด = ไม่รวมจัดส่งแล้ว/ยกเลิก) · ไม่นับใบที่ซ่อนเพราะเป็นงานวัดหน้างานในปฏิทิน (เดิมตัวเลขเกินแถวจริง)
           return (
             <button key={val} onClick={() => setQuickFilter(val)} className="ow-tab" data-active={on || undefined}>
               {label}
@@ -2994,7 +3186,7 @@ ${body}
         <div style={{ width: 1, height: 20, background: 'var(--border)', margin: '0 4px' }} />
         {(() => {
           const incompleteCount = scopedRows.filter(r => {
-            const matchQ = matchQuickTab(r, quickFilter as QuickTab)
+            const matchQ = matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r))
             return matchQ && (!r.items || r.items.length === 0 || !r.deadline || r.price == null || !r.customer_name || (OUTSIDE_PLATFORMS.includes(r.platform ?? '') && assignedOf(r.order_assigned) === 'รออัพเดท') || ((OUTSIDE_PLATFORMS.includes(r.platform ?? '') || r.is_installation) && (!r.payment_status || r.payment_status === 'ยังไม่ชำระ')))
           }).length
           if (incompleteCount === 0) return null
@@ -3009,7 +3201,7 @@ ${body}
           )
         })()}
         {(() => {
-          const unprintedCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab) && !r.printed_at).length
+          const unprintedCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r)) && !r.printed_at).length
           if (unprintedCount === 0) return null
           return (
             <button onClick={() => { setUnprintedFilter(f => !f); setPrintedPendingFilter(false) }}
@@ -3022,7 +3214,7 @@ ${body}
           )
         })()}
         {(() => {
-          const printedPendingCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab) && isPrintedPending(r)).length
+          const printedPendingCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r)) && isPrintedPending(r)).length
           if (printedPendingCount === 0) return null
           return (
             <button onClick={() => { setPrintedPendingFilter(f => !f); setUnprintedFilter(false) }}
@@ -3036,7 +3228,7 @@ ${body}
           )
         })()}
         {(() => {
-          const dropoffPendingCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab) && isDropoffPending(r)).length
+          const dropoffPendingCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r)) && isDropoffPending(r)).length
           if (dropoffPendingCount === 0) return null
           return (
             <button onClick={() => setDropoffPendingFilter(f => !f)}
@@ -3050,7 +3242,7 @@ ${body}
           )
         })()}
         {(() => {
-          const statusStaleCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab) && isStatusStale(r)).length
+          const statusStaleCount = scopedRows.filter(r => matchQuickTab(r, quickFilter as QuickTab, apDoneOf(r)) && isStatusStale(r)).length
           if (statusStaleCount === 0) return null
           return (
             <button onClick={() => setStatusStaleFilter(f => !f)}
@@ -3569,7 +3761,7 @@ ${body}
                         <span style={{ fontWeight: 700, color: '#6F8F6A' }}>เสร็จสิ้น</span>
                       ) : outDays !== null ? (
                         <span style={{ fontWeight: 700, color: daysColor(outDays) }}>
-                          {outDays === 0 && quickFilter === 'install' ? 'ต้องติดตั้งวันนี้' : daysLabel(outDays)}
+                          {outDays === 0 && r.appointment_id ? 'ต้องเสร็จวันนี้' : outDays === 0 && quickFilter === 'install' ? 'ต้องติดตั้งวันนี้' : daysLabel(outDays)}
                         </span>
                       ) : <span style={{ color: 'var(--ink-4)' }}>รอกำหนด</span>}
                     </td>
@@ -3606,6 +3798,9 @@ ${body}
                       {r.appointment_id
                         ? <Link href={`/appointments?ap=${r.appointment_id}`} style={{ color: 'var(--blue)', fontWeight: 600, textDecoration: 'none' }}>{apById.get(r.appointment_id)?.serial_no || 'AP'}</Link>
                         : <span style={{ color: 'var(--ink-4)' }}>—</span>}
+                      {/* AP ถูกยกเลิกแต่ใบนี้ยังไม่ยกเลิก (เช่น ผลิตไปแล้ว) → ป้ายเตือน */}
+                      {r.appointment_id && apById.get(r.appointment_id)?.box === 'cancelled' && r.order_status !== 'ยกเลิก' &&
+                        <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: '#C0564A', background: '#F9E4E1', borderRadius: 999, padding: '1px 7px' }}>AP ยกเลิกแล้ว</span>}
                     </td>
                     )}
                     {showCol('customer') && (
@@ -3730,6 +3925,7 @@ ${body}
                     )}
                     {quickFilter === 'install' && showCol('installed') && (
                       <td style={{ padding: '12px 14px', textAlign: 'center' }}>
+                        {r.appointment_id ? <span style={{ color: 'var(--ink-4)', fontSize: 11 }} title="ติดตั้งแล้วหรือยัง ดูที่นัดหมาย AP">ดูที่ AP</span> :
                         <CreamSelect value={instStatus} onChange={v => handleInstallStatus(r, v)}
                           className="cs-inline" menuMinWidth={140}
                           style={{ border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', outline: 'none', fontWeight: 600, color: instStatus === 'ติดตั้งแล้ว' ? '#6F8F6A' : instStatus === 'ติดตั้ง50%' ? '#C79A4B' : 'var(--ink-4)', padding: 0, display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit' }}
@@ -3737,7 +3933,7 @@ ${body}
                           renderValue={o => (<>
                             <span className="cs-value" style={{ color: 'inherit' }}>{o?.label ?? '—'}</span>
                             <svg className="cs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
-                          </>)} />
+                          </>)} />}
                       </td>
                     )}
                     {quickFilter === 'install' && showCol('inststatus') && (
@@ -4743,8 +4939,24 @@ ${body}
               return (
                 <button onClick={async () => {
                   setOpenAction(null); setActionRect(null)
-                  if (cancelled) { updateField(r.id, 'order_status', 'รอดำเนินการ'); return }
-                  if (await ask(`ยกเลิกออเดอร์ ${r.order_number || r.customer_name || ''}?\n(ย้ายไปแท็บยกเลิก ไม่ได้ลบทิ้ง)`, { okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ใช่', danger: true })) updateField(r.id, 'order_status', 'ยกเลิก')
+                  if (cancelled) {
+                    // IN จากนัด: กลับตามขั้นงานจริง — ติ๊กงานเสร็จค้างไว้ = รอติดตั้ง (นัดติดตั้งเสร็จแล้ว = จัดส่งแล้ว) · ยังไม่เสร็จ = ขั้นผลิตก่อนยกเลิก
+                    // (ไม่งั้นติ๊กงานเสร็จอยู่แต่สถานะเป็นรอดำเนินการ · นัดเสร็จแล้วใบค้างรอติดตั้งเปลี่ยนเองไม่ได้)
+                    let back = 'รอดำเนินการ'
+                    if (r.appointment_id) {
+                      if (r.is_urgent) {
+                        const { data: ap } = await supabase.from('appointments').select('box').eq('id', r.appointment_id).maybeSingle()
+                        back = ap?.box === 'done' ? 'จัดส่งแล้ว' : 'รอติดตั้ง'
+                      } else back = prevProdStatus(r.status_history)
+                    }
+                    await updateField(r.id, 'order_status', back)
+                    if (back === 'จัดส่งแล้ว') await applyField(r.id, 'shipped_at', new Date().toISOString())
+                    if (r.appointment_id) await askRestoreAp(r.appointment_id)
+                    return
+                  }
+                  if (!(await ask(`ยกเลิกออเดอร์ ${r.order_number || r.customer_name || ''}?\n(ย้ายไปแท็บยกเลิก ไม่ได้ลบทิ้ง)`, { okText: 'ยกเลิกออเดอร์', cancelText: 'ไม่ใช่', danger: true }))) return
+                  await updateField(r.id, 'order_status', 'ยกเลิก')
+                  if (r.appointment_id) await askCancelEmptyAp(r.appointment_id)
                 }}
                   style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', textAlign: 'left', padding: '8px 14px', fontSize: 13, border: 'none', background: 'transparent', cursor: 'pointer', color: cancelled ? 'var(--ink)' : 'var(--red)' }}>
                   <svg width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24">
@@ -4960,8 +5172,11 @@ ${body}
 
             {/* Tabs (add) / Title (edit) */}
             {modal.mode === 'edit' ? (
+              /* แก้ไข: หัวเป็นชื่อเรื่อง · ตอนเพิ่มทุกประเภท (รวมงานติดตั้ง ที่มีแค่แท็บฟอร์ม ไม่มี Drop ไฟล์) ใช้แถบแคปซูลเดียวกัน user 11ธ.ค.69 */
               <div style={{ padding: '24px 32px 0' }}>
-                <h2 className="sc-mtitle" style={{ fontSize: 19, marginBottom: 24 }}>แก้ไขออเดอร์</h2>
+                <h2 className="sc-mtitle" style={{ fontSize: 19, marginBottom: 24, display: 'flex', alignItems: 'center', gap: 8 }}>
+                  {modal.mode === 'edit' && 'แก้ไข ·'}{kindLabel(formKind, 'var(--brand)', 20) ?? 'แก้ไขออเดอร์'}
+                </h2>
               </div>
             ) : (
               /* แท็บเป็นปุ่มแคปซูลในแถบครีม (ชุดเดียวกับ .sc-seg ของปฏิทิน) แทนขีดเส้นใต้แบบเดิม */
@@ -4971,7 +5186,7 @@ ${body}
                     งานแพลตฟอร์ม: ใส่ชื่อลูกค้าแล้ว = ลงทีละใบ จึงไม่มีแท็บ Drop ไฟล์ (ไฟล์เป็นการลงทีเดียวหลายใบ ชื่อมาจากไฟล์) */}
                 {(['form', ...(addType === 'platform'
                   ? ((modal.data.customer_name ?? '').trim() ? [] : ['file'])
-                  : (addType === 'outside' || addType === 'install') ? ['file'] : [])] as ('form'|'paste'|'file')[]).map(t => (
+                  : [])] as ('form'|'paste'|'file')[]).map(t => (   /* งานนอก/งานติดตั้ง: ไม่มีแท็บ Drop ไฟล์ — ดึง QT / อัปโหลด PDF อยู่ในหมวดรายการสินค้า (user 11ธ.ค.69) */
                   <button key={t} onClick={() => {
                     // ‼️ เข้าแท็บกรอกฟอร์มต้องมีชื่อลูกค้าก่อนเสมอ (เข้ามาทาง Drop ไฟล์จะยังไม่มี) — ถามชื่อก่อน
                     if (t === 'form' && modal.mode === 'add' && !(modal.data.customer_name ?? '').trim() && addType) {
@@ -4981,7 +5196,7 @@ ${body}
                     setModalTab(t); setPasteRows([]); setIncomeRows([]); setFileParseError('')
                   }}
                     style={{ flex: 1, padding: '10px 0', fontSize: 14, fontWeight: tabOn(t) ? 600 : 500, border: 'none', borderRadius: 999, background: tabOn(t) ? 'var(--brand)' : 'transparent', cursor: 'pointer', color: tabOn(t) ? '#FFF8F0' : 'var(--ink-2)', transition: 'all 0.15s', fontFamily: 'inherit', boxShadow: tabOn(t) ? '0 3px 10px rgba(158,106,73,0.25)' : 'none' }}>
-                    {t === 'form' ? 'กรอกฟอร์ม' : 'Drop ไฟล์'}
+                    {t === 'form' ? (kindLabel(formKind, tabOn(t) ? '#FFF8F0' : 'var(--brand)', 17) ?? 'กรอกฟอร์ม') : 'Drop ไฟล์'}
                   </button>
                 ))}
               </div>
@@ -5043,7 +5258,7 @@ ${body}
             )}
 
             {/* งานนอก/งานติดตั้ง: แท็บ Drop ไฟล์ = PDF ใบเสนอราคา (อ่านแล้วกรอกฟอร์มให้ตรวจก่อนบันทึก) */}
-            {modal.mode === 'add' && modalTab === 'file' && (addType === 'outside' || addType === 'install') && (
+            {modal.mode === 'add' && modalTab === 'file' && addType === 'outside' && (
               <div>
                 <div
                   onDragOver={e => { e.preventDefault(); setQuoteDragOver(true) }}
@@ -5234,32 +5449,25 @@ ${body}
             )}
 
             {/* ---- Form tab ---- */}
-            {(modal.mode === 'edit' || modalTab === 'form') && (
+            {(modal.mode === 'edit' || modalTab === 'form' || addType === 'install') && (
             <div>
             {/* ดรอป PDF ใบเสนอราคาแล้วสลับมาแท็บฟอร์มทันที — บอกว่ากำลังอ่าน ไม่งั้นฟอร์มว่างเหมือนไม่มีอะไรเกิดขึ้น */}
             {orderParsing && <ReadingNotice text="กำลังอ่านข้อมูล…" sub="ใช้เวลาประมาณ 10-40 วินาที" />}
             {(modal.mode === 'add' ? addType === 'install' : !!modal.data.is_installation) && (() => {
               const ap = modal.data.appointment_id ? apById.get(String(modal.data.appointment_id)) : undefined
               return (
-                <div style={{ background: 'var(--cream-2)', border: '1px solid var(--border)', borderRadius: 14, padding: '12px 14px', marginBottom: 14 }}>
-                  <div style={{ fontSize: 12.5, marginBottom: 8, color: 'var(--ink-2)' }}>
-                    มาจากนัดหมาย <b>{ap ? formatSerial('appointment', serialNum(ap.serial_no)) : modal.data.appointment_id ? '(AP)' : '— ยังไม่ได้เลือก —'}</b>
-                    {ap && <span style={{ color: 'var(--ink-3)' }}> · {ap.customer_name} · {ap.work_type}</span>}
-                    <button type="button" onClick={() => { setApQuery(''); setApPick(true) }}
-                      style={{ marginLeft: 8, border: '1px solid var(--border)', background: 'var(--surface)', borderRadius: 999, padding: '2px 10px', fontSize: 11.5, cursor: 'pointer' }}>{modal.data.appointment_id ? 'เปลี่ยน AP' : 'เลือก AP'}</button>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <input value={String(modal.data.quotation_no ?? '')} onChange={e => set('quotation_no', e.target.value)} disabled={qtBusy}
-                      placeholder="เลขใบเสนอราคา เช่น QT2026120019"
-                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); fetchQuotation() } }}
-                      style={{ flex: 1, border: '1px solid var(--border)', borderRadius: 8, padding: '8px 10px', fontSize: 13, outline: 'none', background: '#fff' }} />
-                    <button type="button" onClick={fetchQuotation} disabled={qtBusy || !String(modal.data.quotation_no ?? '').trim()}
-                      style={{ border: 'none', borderRadius: 8, padding: '8px 14px', fontSize: 13, fontWeight: 600, background: qtBusy ? 'var(--border)' : 'var(--brand)', color: qtBusy ? 'var(--ink-3)' : '#fff', cursor: qtBusy ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
-                      {qtBusy ? 'กำลังดึง…' : 'ดึงจาก FlowAccount'}
-                    </button>
-                  </div>
-                  {qtBusy && <div style={{ marginTop: 10 }}><ReadingNotice text="บอทกำลังดึงใบเสนอราคา…" sub="ห้ามบันทึกจนกว่าจะดึงเสร็จ" /></div>}
-                  {qtMsg && !qtBusy && <div style={{ fontSize: 12, marginTop: 6, color: /ไม่สำเร็จ|ต้องเป็น/.test(qtMsg) ? 'var(--red)' : '#6F8F6A' }}>{qtMsg}</div>}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+                  {/* ที่มา: นัดหมาย AP — หน้าตาเดียวกับหมวดอื่นในฟอร์ม · ช่อง QT / PDF ย้ายไปอยู่หมวดรายการสินค้า (user 10ธ.ค.69) */}
+                  {formHead('นัดหมาย')}
+                  {apFld('มาจากนัดหมาย',
+                    <div style={{ ...apInpStyle, display: 'flex', alignItems: 'center', gap: 8, background: 'var(--cream-2)', border: '1px solid var(--border-2)', borderRadius: 12, padding: '9px 12px' }}>
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: ap || modal.data.appointment_id ? 'var(--ink)' : 'var(--ink-4)' }}>
+                        <b>{ap ? formatSerial('appointment', serialNum(ap.serial_no)) : modal.data.appointment_id ? '(AP)' : '— ยังไม่ได้เลือก —'}</b>
+                        {ap && <span style={{ color: 'var(--ink-3)' }}> · {ap.customer_name || '-'} · {ap.work_type}</span>}
+                      </span>
+                      <button type="button" onClick={() => { setApQuery(''); setApPick(true) }}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--brand)', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', padding: 0, whiteSpace: 'nowrap' }}>{modal.data.appointment_id ? 'เปลี่ยน' : 'เลือก'}</button>
+                    </div>)}
                 </div>
               )
             })()}
@@ -5269,6 +5477,79 @@ ${body}
                 : OUTSIDE_PLATFORMS.includes(modal.data.platform ?? '') ? 'outside' : 'platform'
               const isOutside = ft === 'outside' || ft === 'install' || ft === 'claim'
               const isInstall = ft === 'install'
+              // งานติดตั้ง IN: จัดช่องเป็นหมวดตามลำดับที่กรอกจริง แบบเดียวกับฟอร์มนัดหมาย (user 10ธ.ค.69)
+              if (isInstall) return (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+              {modal.data.appointment_id ? (() => {
+                // IN จากนัดหมาย: ลูกค้า/ที่อยู่ ใช้ของ AP อย่างเดียว (แก้ที่ AP แล้ว IN อัปเดตตาม) — user 11ธ.ค.69
+                const ap = apById.get(String(modal.data.appointment_id))
+                const line = (k: string, v: string | null | undefined) => <div style={{ display: 'flex', gap: 10, fontSize: 13, padding: '3px 0' }}><span style={{ width: 84, flexShrink: 0, color: 'var(--ink-3)' }}>{k}</span><span style={{ flex: 1, minWidth: 0, wordBreak: 'break-word' }}>{v || '—'}</span></div>
+                return (<>
+                  {formHead('ลูกค้า / สถานที่ (จากนัดหมาย)')}
+                  <div style={{ gridColumn: '1 / -1', background: 'var(--cream-2)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 14px', marginBottom: 14 }}>
+                    {line('ลูกค้า', ap?.customer_name ?? modal.data.customer_name)}
+                    {line('เบอร์โทร', ap?.phone ?? modal.data.phone)}
+                    {line('แพลตฟอร์ม', ap?.platform ?? modal.data.platform)}
+                    {line('จังหวัด', ap?.province ?? modal.data.province)}
+                    {line('ที่อยู่', ap?.address ?? modal.data.address)}
+                    {line('Maps', ap?.location_link ?? modal.data.location_link)}
+                  </div>
+                </>)
+              })() : (<>
+              {formHead('ลูกค้า')}
+              {apInp('ชื่อลูกค้าซื้อ', 'customer_name')}
+              {apInp('เบอร์โทร', 'phone')}
+              {apSel('จากแพลตฟอร์ม', 'platform', OUTSIDE_PLATFORMS)}
+              <div />
+              {formHead('สถานที่')}
+              {apInp('จังหวัด', 'province')}
+              {apInp('ลิงก์โลเคชั่น', 'location_link')}
+              {apInp('ที่อยู่หน้างาน', 'address', 'text', true)}
+              </>)}
+              {formHead('กำหนดงาน (เว้นไว้ได้)')}
+              {apInp('วันที่สร้าง', 'entry_date', 'date')}
+              {apInp(modal.data.appointment_id ? 'วันที่ต้องเสร็จ' : 'กำหนดติดตั้ง', 'deadline', 'date', false, true)}
+              {!modal.data.appointment_id && apSel('เวลานัด', 'install_time', TIMES)}
+              {apSel('ช่างที่รับผิดชอบ', 'technician', TECHS, true)}
+              {apSel('แอดมิน', 'admin_name', ADMINS, true)}
+              {apFld('สั่งนอก (แก้ที่รายการสินค้า)',
+                <div style={{ fontSize: 13, color: (itemsOutsourceText(modalItems) || modal.data.outsource) ? 'var(--ink)' : 'var(--ink-4)', padding: '7px 0' }}>
+                  {itemsOutsourceText(modalItems) || modal.data.outsource || '—'}
+                </div>)}
+            </div>
+              )
+              // งานแพลตฟอร์ม / งานนอก: จัดหมวดตามลำดับที่กรอกจริง แบบเดียวกับงานติดตั้ง (user 11ธ.ค.69)
+              if (ft === 'platform' || ft === 'outside') {
+                const plat = ft === 'platform'
+                return (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+              {formHead('ลูกค้า')}
+              {apInp('ชื่อลูกค้าซื้อ', 'customer_name')}
+              {apSel('จากแพลตฟอร์ม', 'platform', plat ? PLATFORMS : OUTSIDE_PLATFORMS)}
+              {plat && apInp('เลขคำสั่งซื้อ', 'order_number')}
+              {!plat && apInp('เบอร์โทร', 'phone')}
+              {!plat && <div />}
+              {formHead('จัดส่ง')}
+              {apSel('บริษัทจัดส่ง', 'courier', COURIERS, !plat)}
+              {plat ? apFld('วันและเวลาที่ต้องส่ง',
+                <div style={{ ...apInpStyle, background: 'var(--bg)', color: '#9A7BA0', fontWeight: 600 }}>
+                  {modal.data.shipping_datetime || calcShipping(modal.data.deadline ?? '', modal.data.courier ?? '') || '— เลือกกำหนดส่ง + บริษัท'}
+                </div>) : <div />}
+              {/* ‼️ ชื่อช่องต้องตรงกับคอลัมน์ในตาราง: งานนอก = ที่อยู่ · งานแพลตฟอร์ม = ที่อยู่จัดส่งแยก */}
+              {apInp(plat ? 'ที่อยู่จัดส่งแยก (ถ้ามี)' : 'ที่อยู่', 'address', 'text', true, plat)}
+              {formHead('กำหนดงาน')}
+              {apInp('วันที่สร้าง', 'entry_date', 'date')}
+              {apInp('กำหนดส่งงาน', 'deadline', 'date')}
+              {/* แอดมิน: เลือกเองได้ + ระบบทับให้เองเมื่อแอดมินหลักแก้เนื้อออเดอร์ */}
+              {apSel('แอดมิน', 'admin_name', ADMINS, true)}
+              {apSel('ช่างที่รับผิดชอบ', 'technician', TECHS, true)}
+              {apFld('สั่งนอก (แก้ที่รายการสินค้า)',
+                <div style={{ fontSize: 13, color: (itemsOutsourceText(modalItems) || modal.data.outsource) ? 'var(--ink)' : 'var(--ink-4)', padding: '7px 0' }}>
+                  {itemsOutsourceText(modalItems) || modal.data.outsource || '—'}
+                </div>)}
+            </div>
+                )
+              }
               return (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
               {inp('ชื่อลูกค้าซื้อ', 'customer_name')}
@@ -5312,17 +5593,50 @@ ${body}
             {/* ---- Items ---- */}
             <div style={{ marginBottom: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700 }}>รายการสินค้า</label>
+                {secForm ? formHead('รายการสินค้า', true) : <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700 }}>รายการสินค้า</label>}
                 <button type="button" onClick={() => setModalItems(prev => [...prev, emptyItem()])}
                   style={{ fontSize: 12, padding: '5px 14px', border: '1px solid var(--border-2)', borderRadius: 999, color: 'var(--brand)', background: 'var(--cream-2)', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>
                   + เพิ่มรายการ
                 </button>
               </div>
+              {/* งานติดตั้ง: ดึงรายการจากใบเสนอราคา — ใส่เลข QT ให้บอทดึงจาก FlowAccount หรือโยน/เลือกไฟล์ PDF (ทั้งแถวลากไฟล์มาวางได้) user 10ธ.ค.69 */}
+              {(isInstallForm || formKind === 'outside') && (
+                <div
+                  onDragOver={e => { e.preventDefault(); setQuoteDragOver(true) }}
+                  onDragLeave={() => setQuoteDragOver(false)}
+                  onDrop={e => { e.preventDefault(); setQuoteDragOver(false); const f = e.dataTransfer.files[0]; if (f && !qtBusy && !orderParsing) { setQtMsg(''); handleQuotePdf(f) } }}
+                  style={{ border: `1.5px dashed ${quoteDragOver ? 'var(--brand)' : 'var(--border-2)'}`, borderRadius: 12, padding: '10px 12px', marginBottom: 10, background: quoteDragOver ? 'var(--cream)' : 'transparent' }}>
+                  <div style={{ fontSize: 11, color: 'var(--ink-3)', marginBottom: 6 }}>ดึงรายการจากใบเสนอราคา — ใส่เลข QT หรือลากไฟล์ PDF มาวางในกรอบนี้</div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input value={String(modal.data.quotation_no ?? '')} onChange={e => set('quotation_no', e.target.value)} disabled={qtBusy || orderParsing}
+                      placeholder="เลข QT เช่น QT2026120019" style={{ ...apInpStyle, flex: 1, minWidth: 0 }}
+                      data-missing={String(modal.data.quotation_no ?? '').trim() ? undefined : ''}
+                      onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); fetchQuotation() } }} />
+                    <button type="button" onClick={fetchQuotation} disabled={qtBusy || orderParsing || !String(modal.data.quotation_no ?? '').trim()}
+                      style={{ alignSelf: 'stretch', border: 'none', borderRadius: 12, padding: '0 14px', fontSize: 12.5, fontWeight: 600, fontFamily: 'inherit', whiteSpace: 'nowrap',
+                        background: qtBusy || !String(modal.data.quotation_no ?? '').trim() ? 'var(--cream)' : 'var(--brand)',
+                        color: qtBusy || !String(modal.data.quotation_no ?? '').trim() ? 'var(--ink-3)' : '#FFF8F0', cursor: qtBusy ? 'default' : 'pointer' }}>
+                      {qtBusy ? 'กำลังดึง…' : 'ดึงรายการ'}
+                    </button>
+                    <span style={{ fontSize: 12, color: 'var(--ink-4)' }}>หรือ</span>
+                    <label data-btn="" style={{ alignSelf: 'stretch', display: 'inline-flex', alignItems: 'center', border: '1px solid var(--border-2)', borderRadius: 12, padding: '0 14px', fontSize: 12.5, fontWeight: 600,
+                      color: 'var(--brand)', background: 'var(--cream-2)', cursor: qtBusy || orderParsing ? 'default' : 'pointer', whiteSpace: 'nowrap' }}>
+                      {orderParsing ? 'กำลังอ่านไฟล์…' : 'อัปโหลด PDF'}
+                      <input type="file" accept=".pdf" disabled={qtBusy || orderParsing} style={{ display: 'none' }}
+                        onChange={e => { const f = e.target.files?.[0]; if (f) { setQtMsg(''); handleQuotePdf(f) }; e.target.value = '' }} />
+                    </label>
+                  </div>
+                  {orderParseError && <div style={{ fontSize: 12, marginTop: 6, color: 'var(--red)' }}>{orderParseError}</div>}
+                  {qtBusy && <div style={{ marginTop: 8 }}><ReadingNotice text="บอทกำลังดึงใบเสนอราคา…" sub="ห้ามบันทึกจนกว่าจะดึงเสร็จ" /></div>}
+                  {qtMsg && !qtBusy && <div style={{ fontSize: 12, marginTop: 6, color: /ไม่สำเร็จ|ต้องเป็น/.test(qtMsg) ? 'var(--red)' : '#6F8F6A' }}>{qtMsg}</div>}
+                </div>
+              )}
               <textarea
                 value={itemsPasteText}
                 onChange={e => { setItemsPasteText(e.target.value); setFormParseError('') }}
                 rows={6}
                 placeholder={"วางข้อความรายการสินค้า — กด ✦ แปลงรายการ ให้ AI แปลงให้อัตโนมัติ"}
+                data-missing={secForm && !itemsPasteText.trim() ? '' : undefined}
                 style={{ width: '100%', border: '1px dashed var(--border-2)', borderRadius: 12, padding: '10px 12px', fontSize: 12, outline: 'none', resize: 'none', boxSizing: 'border-box', fontFamily: 'monospace', background: 'var(--cream-2)', color: 'var(--ink)', marginBottom: 6 }}
               />
               {formParseError && (
@@ -5426,15 +5740,30 @@ ${body}
                 : modal.data.is_installation ? 'install'
                 : OUTSIDE_PLATFORMS.includes(modal.data.platform ?? '') ? 'outside' : 'platform'
               const isOutside = ft === 'outside' || ft === 'install' || ft === 'claim'
+              if (isInstallForm) {
+                const dep = modal.data.payment_status === 'มัดจำ' || modal.data.payment_status === 'มัดจำ50%'
+                return (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+                  {formHead('ยอดเงิน')}
+                  {apInp('ยอดทั้งหมด (บาท)', 'price', 'number')}
+                  {apSel('ชำระ', 'payment_status', PAYMENT_STATUSES, true, '')}
+                  {dep && apFld('ชำระแล้ว (บาท)',
+                    <input type="number" step="0.01" style={apInpStyle}
+                      value={modal.data.paid_amount ?? (modal.data.payment_status === 'มัดจำ50%' && modal.data.price ? Number(modal.data.price) / 2 : '')}
+                      onChange={e => set('paid_amount', e.target.value)} />)}
+                </div>)
+              }
               return isOutside ? (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0 16px' }}>
+                  {secForm && formHead('ยอดเงิน')}
                   <div style={{ marginBottom: 14 }}>
-                    <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ยอดทั้งหมด (บาท)</label>
+                    <label style={secLbl}>ยอดทั้งหมด (บาท)</label>
                     <input type="number" step="0.01" value={modal.data.price ?? ''} onChange={e => set('price', e.target.value)}
+                      data-missing={String(modal.data.price ?? '').trim() ? undefined : ''}
                       style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
                   </div>
                   <div style={{ marginBottom: 14 }}>
-                    <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ชำระ</label>
+                    <label style={secLbl}>ชำระ</label>
                     <CreamSelect value={modal.data.payment_status || 'ยังไม่ชำระ'} onChange={v => set('payment_status', v)}
                       options={PAYMENT_STATUSES.map(st => ({ value: st, label: st, color: PAYMENT_STATUS_COLOR[st] }))}
                       style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, background: 'var(--cream-2)',
@@ -5448,7 +5777,7 @@ ${body}
                   </div>
                   {(modal.data.payment_status === 'มัดจำ' || modal.data.payment_status === 'มัดจำ50%') && (
                     <div style={{ marginBottom: 14 }}>
-                      <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ชำระแล้ว (บาท)</label>
+                      <label style={secLbl}>ชำระแล้ว (บาท)</label>
                       <input type="number" step="0.01"
                         value={modal.data.paid_amount ?? (modal.data.payment_status === 'มัดจำ50%' && modal.data.price ? Number(modal.data.price) / 2 : '')}
                         onChange={e => set('paid_amount', e.target.value)}
@@ -5462,7 +5791,7 @@ ${body}
                       ? Math.max(0, Number(modal.data.price) - Number(paid)) : null
                     return (
                     <div style={{ marginBottom: 14 }}>
-                      <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ยอดชำระก่อนจัดส่ง (บาท)</label>
+                      <label style={secLbl}>ยอดชำระก่อนจัดส่ง (บาท)</label>
                       <input type="number" step="0.01" readOnly={autoRemain != null}
                         value={autoRemain ?? modal.data.deposit ?? (modal.data.payment_status === 'มัดจำ50%' && modal.data.price ? Number(modal.data.price) / 2 : '')}
                         onChange={e => set('deposit', e.target.value)}
@@ -5473,21 +5802,32 @@ ${body}
                 </div>
               ) : (
                 <div style={{ marginBottom: 14 }}>
-                  <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ราคาสุทธิ (บาท)</label>
+                  {secForm && formHead('ยอดเงิน')}
+                  <label style={secLbl}>ราคาสุทธิ (บาท)</label>
                   <input type="number" step="0.01" value={modal.data.price ?? ''} onChange={e => set('price', e.target.value)}
+                    data-missing={String(modal.data.price ?? '').trim() ? undefined : ''}
                     style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
                 </div>
               )
             })()}
 
+            {secForm ? (<>
+              {formHead('อื่นๆ')}
+              {apFld('หมายเหตุ', <textarea value={modal.data.notes ?? ''} onChange={e => set('notes', e.target.value)} rows={2}
+                style={{ ...apInpStyle, resize: 'vertical' }} />)}
+            </>) : (
             <div style={{ marginBottom: 14 }}>
               <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>หมายเหตุ</label>
               <textarea value={modal.data.notes ?? ''} onChange={e => set('notes', e.target.value)} rows={2}
                 style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
-            </div>
+            </div>)}
 
             {/* รูปหน้างาน — เฉพาะงานติดตั้ง (เก็บที่แถวปฏิทินติดตั้งของออเดอร์นี้) วางไว้บรรทัดล่างสุดก่อนปุ่มบันทึก */}
-            {(modal.mode === 'add' ? addType === 'install' : !!modal.data.is_installation) && ph.trigger()}
+            {/* IN จากนัดหมาย: ไม่มีแถวปฏิทินเก่าให้เก็บรูป (เดิมแนบแล้วหายเงียบ) → รูปหน้างานแนบที่นัดหมาย AP */}
+            {isInstallForm && (modal.data.appointment_id
+              ? <div style={{ fontSize: 12.5, color: 'var(--ink-3)', marginTop: 4 }}>📷 รูปหน้างาน แนบที่นัดหมาย (เปิดนัดหมาย → แก้ไข)</div>
+              : ph.trigger())}
+
 
             <div style={{ display: 'flex', gap: 10, marginTop: 20 }}>
               <button onClick={() => { setModal(null); setAddType(null); ph.cancel() }}
@@ -5520,36 +5860,54 @@ ${body}
 
       {apPick && (() => {
         const q = apQuery.trim().toLowerCase()
-        const list = apList.filter(a => a.box !== 'cancelled' && (!q || matchSerial(a.serial_no, q) ||
+        const list = apList.filter(a => a.box === 'active' && (!q || matchSerial(a.serial_no, q) ||
           [a.customer_name, a.phone, a.platform, a.province].some(v => (v ?? '').toLowerCase().includes(q)))).slice(0, 60)
         const pickAp = (a: ApLite) => {
           setApPick(false)
           if (modal) {   // เปลี่ยน AP ในกล่องที่เปิดอยู่
-            setModal(m => m ? { ...m, data: { ...m.data, appointment_id: a.id } } : m)
+            setModal(m => m ? { ...m, data: { ...m.data, appointment_id: a.id, customer_name: a.customer_name ?? '', phone: a.phone ?? '', platform: a.platform ?? '', address: a.address ?? '', location_link: a.location_link ?? '', province: a.province ?? '' } } : m)
             return
           }
           openAddFormFor('install', { is_installation: true, appointment_id: a.id, platform: a.platform ?? '', address: a.address ?? '', location_link: a.location_link ?? '', province: a.province ?? '' },
             a.customer_name ?? '', a.phone ?? '')
         }
         return (
+          // หน้าตาชุดเดียวกับ CustomerPickStep (กล่องเลือกชื่อลูกค้า) user 11ธ.ค.69
           <div {...backdropClose(() => setApPick(false))} style={{ position: 'fixed', inset: 0, background: 'rgba(61,43,31,0.42)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: 24 }}>
-            <div onClick={e => e.stopPropagation()} className="sc-modal" style={{ maxWidth: 520, padding: '24px 26px' }}>
-              <h3 className="sc-mtitle" style={{ marginBottom: 4 }}>เลือกนัดหมาย (AP)</h3>
-              <p style={{ fontSize: 12.5, color: 'var(--ink-3)', marginBottom: 12 }}>ออเดอร์งานติดตั้งต้องมาจากนัดหมาย · ยังไม่มี AP → ไปสร้างที่ <a href="/appointments" target="_blank" rel="noreferrer" style={{ color: 'var(--blue)' }}>ปฏิทินงานติดตั้ง</a> ก่อน</p>
-              <input autoFocus value={apQuery} onChange={e => setApQuery(e.target.value)} placeholder="ค้นหา AP / ชื่อลูกค้า / เบอร์"
-                style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 10, padding: '9px 12px', fontSize: 13, outline: 'none', marginBottom: 10, boxSizing: 'border-box' }} />
-              <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-                {list.length === 0 && <div style={{ padding: 20, textAlign: 'center', color: 'var(--ink-3)', fontSize: 13 }}>ไม่พบนัดหมาย</div>}
-                {list.map(a => (
-                  <button key={a.id} onClick={() => pickAp(a)}
-                    style={{ display: 'flex', width: '100%', gap: 10, alignItems: 'center', textAlign: 'left', padding: '9px 12px', border: '1px solid var(--border)', borderRadius: 12, background: 'var(--surface)', marginBottom: 6, cursor: 'pointer', fontFamily: 'inherit' }}>
-                    <b style={{ fontSize: 13, minWidth: 62 }}>{formatSerial('appointment', serialNum(a.serial_no))}</b>
-                    <span style={{ flex: 1, fontSize: 13 }}>{a.customer_name || '-'}<span style={{ color: 'var(--ink-3)', fontSize: 12 }}> · {[a.platform, a.province].filter(Boolean).join(' · ')}</span></span>
-                    <span style={{ fontSize: 11.5, color: a.box === 'done' ? '#6F8F6A' : 'var(--ink-3)' }}>{a.box === 'done' ? 'งานเสร็จ' : a.work_type}</span>
+            <div onClick={e => e.stopPropagation()} className="sc-modal" style={{ maxWidth: 460, display: 'flex', flexDirection: 'column', maxHeight: '80vh', overflowY: 'visible', padding: '26px 28px' }}>
+              <h3 className="sc-mtitle" style={{ marginBottom: 16 }}>นัดหมาย (AP)</h3>
+              <input autoFocus type="text" value={apQuery} onChange={e => setApQuery(e.target.value)} placeholder="AP / ชื่อลูกค้า / เบอร์โทร / จังหวัด…"
+                style={{ width: '100%', fontSize: 14, outline: 'none', boxSizing: 'border-box', marginBottom: 12 }} />
+              <div style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 600, marginBottom: 7 }}>
+                {q ? `นัดหมายที่ตรงกับที่ค้น ${list.length} รายการ` : 'นัดหมายล่าสุด'}
+              </div>
+              <div style={{ flex: 1, overflowY: 'auto', minHeight: 0, marginBottom: 12, border: '1px solid var(--border-2)', borderRadius: 16, background: 'var(--cream-2)', overflowX: 'hidden' }}>
+                {list.length === 0 ? (
+                  <div style={{ padding: '22px 14px', textAlign: 'center', fontSize: 13, color: 'var(--ink-4)' }}>
+                    ไม่เจอนัดหมาย — ออเดอร์งานติดตั้งต้องมาจากนัดหมาย กดปุ่มข้างล่างเพื่อสร้างก่อน
+                  </div>
+                ) : list.map((a, i) => (
+                  <button key={a.id} type="button" onClick={() => pickAp(a)}
+                    style={{ display: 'flex', width: '100%', gap: 10, alignItems: 'center', padding: '11px 14px', border: 'none', borderTop: i === 0 ? 'none' : '1px solid var(--hairline)', background: 'transparent', cursor: 'pointer', textAlign: 'left', fontSize: 13.5, color: 'var(--ink)', fontFamily: 'inherit' }}
+                    onMouseEnter={e => (e.currentTarget.style.background = 'var(--cream)')}
+                    onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}>
+                    <b style={{ minWidth: 58, color: 'var(--brand)' }}>{formatSerial('appointment', serialNum(a.serial_no))}</b>
+                    <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                      {a.customer_name || '-'}
+                      {(a.platform || a.province) && <span style={{ color: 'var(--ink-3)', fontSize: 12, fontWeight: 400 }}> · {[a.platform, a.province].filter(Boolean).join(' · ')}</span>}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: a.box === 'done' ? '#6F8F6A' : 'var(--ink-3)', whiteSpace: 'nowrap' }}>{a.box === 'done' ? 'งานเสร็จ' : a.work_type}</span>
                   </button>
                 ))}
               </div>
-              <button onClick={() => setApPick(false)} className="sc-mcancel" style={{ marginTop: 10, width: '100%', cursor: 'pointer', fontSize: 14, border: 'none' }}>ยกเลิก</button>
+              <a href="/appointments" target="_blank" rel="noreferrer" className="sc-msave"
+                style={{ display: 'block', textAlign: 'center', width: '100%', padding: '12px', borderRadius: 999, background: 'var(--brand)', color: '#FFF8F0', fontSize: 13.5, fontWeight: 600, textDecoration: 'none', boxSizing: 'border-box' }}>
+                + สร้างนัดหมายใหม่ (ปฏิทินงานติดตั้ง)
+              </a>
+              <button type="button" onClick={() => { setApPick(false); if (!modal) setAddTypeModal(true) }}
+                className="sc-mcancel" style={{ marginTop: 9, width: '100%', cursor: 'pointer', fontSize: 13, border: 'none' }}>
+                {modal ? 'ยกเลิก' : '← ย้อนกลับ'}
+              </button>
             </div>
           </div>
         )
@@ -5564,9 +5922,9 @@ ${body}
                 และหน้าตาเพี้ยนไปคนละแบบระหว่าง Windows / iPhone / Android */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {([
-                ['งานแพลตฟอร์ม', 'M6 8.5h12l-1 11H7zM9.2 8.5V6.6a2.8 2.8 0 015.6 0v1.9', 'Shopee / Tiktok / Lazada', 'platform', {}],
-                ['งานนอก', 'M20 12.2c0 3.3-3.6 6-8 6-.9 0-1.8-.1-2.6-.3L5 19.5l1.2-3A5.6 5.6 0 014 12.2c0-3.3 3.6-6 8-6s8 2.7 8 6z', 'Facebook / Line / หน้าร้าน', 'outside', {}],
-                ['งานติดตั้ง', INSTALL_ICON_PATH, 'สั่งพร้อมติดตั้ง', 'install', { is_installation: true }],
+                [...TYPE_META.platform, 'Shopee / Tiktok / Lazada', 'platform', {}],
+                [...TYPE_META.outside, 'Facebook / Line / หน้าร้าน', 'outside', {}],
+                [...TYPE_META.install, 'สั่งพร้อมติดตั้ง', 'install', { is_installation: true }],
               ] as [string, string, string, 'platform'|'outside'|'install'|'claim', object][]).map(([label, iconPath, desc, type, extra]) => (
                 <button key={label} onClick={() => {
                   // ขั้นถัดไปคือถามชื่อลูกค้าก่อน (ดู custStep) ฟอร์มจะเปิดหลังได้ชื่อแล้ว
