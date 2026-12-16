@@ -91,6 +91,7 @@ on conflict (kind) do update set last_no = excluded.last_no;
 -- ตัวนับเลข AP ต่อจากที่ย้ายมา
 insert into public.serial_counters(kind, last_no)
 select 'appointment', coalesce(max(nullif(regexp_replace(serial_no, '\D', '', 'g'), '')::int), 0) from public.appointments
+ where coalesce(customer_name, '') not like 'ทดสอบ%'
 on conflict (kind) do update set last_no = excluded.last_no;
 
 commit;
