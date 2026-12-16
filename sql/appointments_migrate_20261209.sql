@@ -79,6 +79,15 @@ update public.order_entries o set serial_no = 'IN' || lpad(regexp_replace(i.seri
    and not exists (select 1 from public.order_entries x
                     where x.serial_no = 'IN' || lpad(regexp_replace(i.serial_no, '\D', '', 'g'), 4, '0'));
 
+-- ตัวนับเลข IN: ตั้งใหม่จากเลขจริงสูงสุด (ปฏิทินเก่า + ออเดอร์ IN) — ช่วงทดสอบมี IN9001-IN9010/IN9901 ตัวนับอาจโดดไป 9000+
+--   ‼️ รันหลัง cleanup_test_data_20261212.sql (ลบ IN ทดสอบแล้ว) · ตั้งตรงๆ ไม่ใช้ greatest เพื่อดึงตัวนับที่โดดลงมา
+insert into public.serial_counters(kind, last_no)
+select 'install', greatest(
+  coalesce((select max(nullif(regexp_replace(serial_no, '\D', '', 'g'), '')::int) from public.installations), 0),
+  coalesce((select max(nullif(regexp_replace(serial_no, '\D', '', 'g'), '')::int) from public.order_entries
+             where serial_no like 'IN%' and coalesce(customer_name, '') not like 'ทดสอบ%'), 0))
+on conflict (kind) do update set last_no = excluded.last_no;
+
 -- ตัวนับเลข AP ต่อจากที่ย้ายมา
 insert into public.serial_counters(kind, last_no)
 select 'appointment', coalesce(max(nullif(regexp_replace(serial_no, '\D', '', 'g'), '')::int), 0) from public.appointments
@@ -87,4 +96,5 @@ on conflict (kind) do update set last_no = excluded.last_no;
 commit;
 
 -- ตรวจหลังรัน
+select kind, last_no from public.serial_counters where kind in ('install', 'appointment');
 select work_type, status, count(*) from public.appointments group by 1, 2 order by 1, 2;
