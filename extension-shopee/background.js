@@ -152,6 +152,29 @@ async function getTab() {
   await chrome.storage.local.set({ tabId: t.id })
   return t
 }
+// แท็บใหม่ = renderer ใหม่ (แท็บเดิมใช้ซ้ำทุก 15 นาทีมาหลายวันอาจค้าง)
+async function freshTab(old) {
+  if (old) await chrome.tabs.remove(old.id).catch(() => {})
+  await chrome.storage.local.remove('tabId')
+  return getTab()
+}
+// ล้างเฉพาะ service worker + cache storage ของ Shopee — คุกกี้ไม่แตะ (ล็อกอินไม่หลุด)
+async function clearShopeeCache() {
+  await chrome.browsingData.remove({ origins: ['https://seller.shopee.co.th', 'https://accounts.shopee.co.th', 'https://shopee.co.th'] },
+    { serviceWorkers: true, cacheStorage: true }).catch(() => {})
+}
+// แจ้ง Telegram ครั้งเดียวตอนเริ่มค้าง · หายค้างแจ้งอีกครั้ง
+async function stuckAlert(c, stuck) {
+  const { shStuck = false } = await chrome.storage.local.get('shStuck')
+  if (stuck === shStuck) return
+  await chrome.storage.local.set({ shStuck: stuck })
+  if (!stuck) chrome.notifications.clear('stuck')
+  if (!c.key) return
+  const text = stuck ? '⚠️ Shopee Seller Center ค้าง — บอทเปิดแท็บใหม่+ล้าง cache แล้วยังโหลดไม่ขึ้น\nปิด Chrome ทั้งหมดที่คอมร้านแล้วเปิดใหม่' : '✅ Shopee Seller Center กลับมาดึงออเดอร์ได้แล้ว'
+  await fetch(c.server.replace(/\/$/, '') + '/api/bot-alert', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-sync-key': c.key }, body: JSON.stringify({ text }),
+  }).catch(() => {})
+}
 function waitLoaded(tabId, timeout = 45000) {
   return new Promise(resolve => {
     const done = () => { chrome.tabs.onUpdated.removeListener(fn); clearTimeout(tm); resolve() }
@@ -194,16 +217,17 @@ async function postRows(c, platform, rows, dry) {
 }
 // เปิดทีละแท็บสถานะ ให้ content.js อ่าน → คืนแถวทั้งหมด หรือ null ถ้าหลุดล็อกอิน
 async function collect(tab, urls, waitMs) {
-  buffer = new Map(); sawLogin = false
+  buffer = new Map(); sawLogin = false; let loginHit = false
   for (const [url, ms] of urls.map(u => [u, waitMs(u)])) {
     await chrome.tabs.update(tab.id, { url })
     await waitLoaded(tab.id)
     await sleep(ms)
     // หน้าล็อกอินแวบเดียว (Shopee เด้งผ่าน accounts. ต่ออายุล็อกอินแล้วกลับเอง) ไม่นับว่าหลุด — ดูว่าแท็บยังค้างหน้าล็อกอินจริงไหม
-    if (sawLogin) {
-      const t = await chrome.tabs.get(tab.id).catch(() => null)
-      if (t && !/signin|login|accounts\./i.test(t.url || '')) sawLogin = false; else return null
-    }
+    // ‼️ 16ธ.ค.69 เช็ก URL จริงด้วย: Shopee เด้งไปหน้าล็อกอินช้า (หลังเช็ก) → เดิมรีเซ็ต sawLogin ทิ้งทุกแท็บ แล้วรายงาน "ไม่เจอออเดอร์" แทน "หลุดล็อกอิน" (บอทเลยไม่รอล็อกอินเอง)
+    const t = await chrome.tabs.get(tab.id).catch(() => null)
+    if (!t || /signin|login|accounts\./i.test(t.url || '')) return null
+    if (sawLogin && !buffer.size) loginHit = true
+    sawLogin = false
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
     if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
       for (let p = 0; p < 15; p++) {
@@ -213,6 +237,7 @@ async function collect(tab, urls, waitMs) {
       }
     }
   }
+  if (!buffer.size && (loginHit || sawLogin)) return null   // ไม่ได้ออเดอร์สักใบ + เคยเด้งหน้าล็อกอิน = หลุดล็อกอิน
   return [...buffer.values()]
 }
 
@@ -250,11 +275,20 @@ async function runSync() {
   try {
     const c = await cfg()
     if (!c.key) { badge('!', '#d97706'); await setStatus({ ok: false, msg: 'ยังไม่ได้ใส่กุญแจ (SHOPEE_SYNC_KEY) ในหน้าตั้งค่า' }); return }
-    const tab = await getTab()
+    let tab = await getTab()
 
     // ── Shopee ──
     const shUrls = TABS.map(ORDER_URL), shWait = u => (/type=toship/.test(u) ? 20000 : 10000)   // toship ต้องรอกดตัวกรอง "ทั้งหมด"
     let rows = await collect(tab, shUrls, shWait)
+    // ‼️ 16ธ.ค.69 เปิด Chrome นานๆ แล้ว Seller Center ค้าง (โหลดไม่จบ ต้องปิดเปิด Chrome) → บอทแก้เอง
+    //   ขั้น 1 ปิดแท็บเดิมเปิดแท็บใหม่ · ขั้น 2 ล้าง service worker/cache ของ Shopee (ไม่แตะคุกกี้ ล็อกอินยังอยู่) · ยังค้าง → แจ้ง Telegram
+    let stuck = false
+    if (rows && !rows.length) {
+      tab = await freshTab(tab); rows = await collect(tab, shUrls, shWait)
+      if (rows && !rows.length) { await clearShopeeCache(); tab = await freshTab(tab); rows = await collect(tab, shUrls, shWait) }
+      stuck = !!rows && !rows.length
+    }
+    await stuckAlert(c, stuck)
     if (rows === null && await waitLeaveLogin(tab.id)) rows = await collect(tab, shUrls, shWait)   // บอทล็อกอินผ่าน → อ่านใหม่รอบนี้เลย
     if (rows === null) {
       bad = true; loggedOut = true; msgs.push('Shopee หลุดล็อกอิน — บอทลองเข้าเองแล้ว ถ้ามี OTP/จิ๊กซอว์ ต้องให้คนกดเอง')
@@ -263,8 +297,9 @@ async function runSync() {
       await plat('Shopee', 'down', 'หลุดล็อกอิน — บอทลองเข้าเองแล้วไม่ผ่าน (อาจติด OTP / จิ๊กซอว์ / รหัสผิด)')
     } else if (!rows.length) {
       await loginAlert(c, 'Shopee', false)
+      if (stuck) notify('stuck', 'Shopee Seller Center ค้าง', 'บอทเปิดแท็บใหม่+ล้าง cache แล้วยังโหลดไม่ขึ้น — ปิด Chrome ทั้งหมดแล้วเปิดใหม่')
       bad = true; msgs.push('Shopee: ไม่เจอออเดอร์ในหน้า Seller Center (หน้าอาจโหลดไม่ทัน หรือ Shopee เปลี่ยนรูปแบบข้อมูล)')
-      await plat('Shopee', 'warn', 'ไม่เจอออเดอร์ในหน้า (หน้าอาจโหลดไม่ทัน)')
+      await plat('Shopee', 'warn', stuck ? 'Seller Center ค้าง — บอทเปิดแท็บใหม่+ล้าง cache แล้วยังไม่ขึ้น ต้องปิดเปิด Chrome' : 'ไม่เจอออเดอร์ในหน้า (หน้าอาจโหลดไม่ทัน)')
     } else {
       await loginAlert(c, 'Shopee', false)
       try {
