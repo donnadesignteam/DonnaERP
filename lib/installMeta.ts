@@ -76,7 +76,7 @@ export const INSTALL_COLUMNS: { id: string; label: string }[] = [
   { id: 'tech', label: 'ช่างเย็บ' }, { id: 'admin', label: 'แอดมิน' },
   { id: 'status', label: 'สถานะงาน' }, { id: 'done', label: 'งานเสร็จ' },
   { id: 'rail', label: 'สถานะราง' }, { id: 'created', label: 'วันที่สร้าง' },
-  { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' }, { id: 'maps', label: 'Maps' },
+  { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' }, { id: 'maps', label: 'Maps' }, { id: 'taxinv', label: 'ใบกำกับภาษี' },
   { id: 'notes', label: 'หมายเหตุ' }, { id: 'export', label: 'ส่งออก' },
   { id: 'updated', label: 'แก้ไขล่าสุด' },
 ]

@@ -40,7 +40,7 @@ export function actionLabel(a: Log['action'], table: string) {
 // ชื่อฟิลด์ → ภาษาไทย (ไม่เจอ = ใช้ชื่อดิบ)
 export const FIELD_TH: Record<string, string> = {
   order_status: 'สถานะงาน', status: 'สถานะ', deadline: 'กำหนดส่ง',
-  shipping_datetime: 'วันส่ง', shipped_at: 'จัดส่งเมื่อ', customer_name: 'ลูกค้า',
+  shipping_datetime: 'วันส่ง', shipped_at: 'จัดส่งเมื่อ', tax_invoice: 'ใบกำกับภาษี', customer_name: 'ลูกค้า',
   platform: 'แพลตฟอร์ม', notes: 'หมายเหตุ', price: 'ราคา', deposit: 'มัดจำ',
   paid_amount: 'ชำระแล้ว',
   payment_status: 'การชำระ', is_urgent: 'งานเสร็จ', items: 'รายการสินค้า',

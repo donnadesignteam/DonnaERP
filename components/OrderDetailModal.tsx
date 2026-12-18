@@ -41,7 +41,7 @@ const EXTRA_TH: Record<string, string> = {
   entry_date: 'วันที่ลงออเดอร์', is_installation: 'งานติดตั้ง', is_dropoff: 'ลูกค้ามารับเอง',
   is_ordered: 'สั่งของแล้ว', rail_packed: 'แพ็ครางแล้ว', created_by_name: 'ผู้ลงออเดอร์',
   printed_at: 'ปริ้นใบออเดอร์เมื่อ',
-  quotation_no: 'เลขใบเสนอราคา (QT)', export_to: 'ส่งออก', _ap: 'นัดหมาย',
+  quotation_no: 'เลขใบเสนอราคา (QT)', tax_invoice: 'ใบกำกับภาษี', export_to: 'ส่งออก', _ap: 'นัดหมาย',
 }
 
 // ช่อง "ลงออเดอร์" — ตัวเลือกชุดเดียวกับหมวดออเดอร์ (ORDER_ASSIGNED ใน OrderWorkspace / installations)

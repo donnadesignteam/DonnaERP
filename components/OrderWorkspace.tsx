@@ -59,6 +59,7 @@ import CreamSelect from '@/components/CreamSelect'
 import CreamDate from '@/components/CreamDate'
 import { pillBg, pillInk } from '@/components/OrderDetailModal'
 import { READ_ONLY } from '@/lib/readOnly'
+import { TaxInvoiceCell } from './TaxInvoice'
 import { backdropClose } from '@/lib/backdrop'
 import { qrDataUrl } from '@/lib/qr'
 
@@ -178,6 +179,7 @@ type Entry = {
   // ปักหมุดออเดอร์สำคัญ (sql/add_pinned_column.sql) — ลอยขึ้นบนสุดของทุกแท็บ เห็นร่วมกันทั้งทีม
   pinned?: boolean | null
   pinned_at?: string | null
+  tax_invoice?: string | null   // ใบกำกับภาษีที่ลูกค้าขอ ข้อความอิสระ (sql/add_tax_invoice_20261218.sql)
 }
 
 // สถานะเคลม ↔ สถานะออเดอร์ (ต่างกันแค่หัวกับท้ายของสายงาน)
@@ -382,7 +384,7 @@ const COLUMN_DEFS: Record<string, { id: string; label: string }[]> = {
     { id: 'status', label: 'สถานะงาน' }, { id: 'dropoff', label: 'Drop-off' },
     { id: 'done', label: 'งานเสร็จ' }, { id: 'shipped', label: 'จัดส่งแล้ว' },
     { id: 'rail', label: 'สถานะราง' }, { id: 'outsource', label: 'สั่งนอก' },
-    { id: 'ship_address', label: 'ที่อยู่จัดส่งแยก' },
+    { id: 'ship_address', label: 'ที่อยู่จัดส่งแยก' }, { id: 'taxinv', label: 'ใบกำกับภาษี' },
     { id: 'notes', label: 'หมายเหตุ' }, { id: 'updated', label: 'เวลาที่แก้ไข' },
   ],
   outside: [
@@ -397,7 +399,7 @@ const COLUMN_DEFS: Record<string, { id: string; label: string }[]> = {
     { id: 'done', label: 'งานเสร็จ' }, { id: 'shipped', label: 'จัดส่งแล้ว' },
     { id: 'rail', label: 'สถานะราง' },
     { id: 'created', label: 'วันที่สร้าง' }, { id: 'outsource', label: 'สั่งนอก' },
-    { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' },
+    { id: 'address', label: 'ที่อยู่' }, { id: 'phone', label: 'เบอร์โทร' }, { id: 'taxinv', label: 'ใบกำกับภาษี' },
     { id: 'notes', label: 'หมายเหตุ' },
     { id: 'updated', label: 'แก้ไขล่าสุด' },
   ],
@@ -987,6 +989,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       outsource: outsourceVal,
       ...(outsourceVal && outsourceVal !== prevOutsource ? { outsource_at: now } : {}),
       notes: d.notes || null,
+      tax_invoice: (d.tax_invoice ?? '').trim() || null,
       price: d.price ? Number(d.price) : null,
       // ค่าส่ง/ค่าติดตั้ง — ส่งเฉพาะตอนมีคอลัมน์แล้ว (แถวที่โหลดมามีคีย์นี้) หรือกรอกค่ามา · ยังไม่รัน sql/add_order_fees.sql ก็บันทึกออเดอร์ได้ปกติ
       ...(['ship_fee', 'install_fee'] as const).reduce((o, k) => {
@@ -3600,6 +3603,9 @@ ${body}
                 {quickFilter === 'install' && showCol('maps') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>Maps</th>
                 )}
+                {showCol('taxinv') && (
+                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ใบกำกับภาษี</th>
+                )}
                 {showCol('notes') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>หมายเหตุ</th>
                 )}
@@ -3994,6 +4000,9 @@ ${body}
                     )}
                     {quickFilter === 'install' && showCol('maps') && (
                     <td style={{ padding: '8px 14px' }}>{mapsCell()}</td>
+                    )}
+                    {showCol('taxinv') && (
+                    <td style={{ padding: '8px 14px' }}><TaxInvoiceCell value={r.tax_invoice} /></td>
                     )}
                     {showCol('notes') && (
                     <td style={{ padding: '8px 14px', minWidth: 120 }}>{textCell('notes', '—')}</td>
@@ -4594,6 +4603,9 @@ ${body}
                 {showCol('ship_address') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ที่อยู่จัดส่งแยก</th>
                 )}
+                {showCol('taxinv') && (
+                <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>ใบกำกับภาษี</th>
+                )}
                 {showCol('notes') && (
                 <th style={{ textAlign: 'left', padding: '10px 14px', color: 'var(--ink-3)', fontWeight: 500, whiteSpace: 'nowrap' }}>หมายเหตุ</th>
                 )}
@@ -4795,6 +4807,9 @@ ${body}
                         </div>
                       )}
                     </td>
+                    )}
+                    {showCol('taxinv') && (
+                    <td style={{ padding: '8px 14px' }}><TaxInvoiceCell value={r.tax_invoice} /></td>
                     )}
                     {showCol('notes') && (
                     <td style={{ padding: '8px 14px', maxWidth: 200 }}>
@@ -5824,14 +5839,24 @@ ${body}
 
             {secForm ? (<>
               {formHead('อื่นๆ')}
+              {apFld('ใบกำกับภาษี', <textarea value={modal.data.tax_invoice ?? ''} onChange={e => set('tax_invoice', e.target.value)} rows={2}
+                placeholder="ชื่อ / เลขผู้เสียภาษี / สาขา / ที่อยู่ / เบอร์" style={{ ...apInpStyle, resize: 'vertical' }} />)}
               {apFld('หมายเหตุ', <textarea value={modal.data.notes ?? ''} onChange={e => set('notes', e.target.value)} rows={2}
                 style={{ ...apInpStyle, resize: 'vertical' }} />)}
             </>) : (
+            <>
+            <div style={{ marginBottom: 14 }}>
+              <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>ใบกำกับภาษี</label>
+              <textarea value={modal.data.tax_invoice ?? ''} onChange={e => set('tax_invoice', e.target.value)} rows={2}
+                placeholder="ชื่อ / เลขผู้เสียภาษี / สาขา / ที่อยู่ / เบอร์"
+                style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
+            </div>
             <div style={{ marginBottom: 14 }}>
               <label style={{ fontSize: 12, color: 'var(--ink)', fontWeight: 700, display: 'block', marginBottom: 5 }}>หมายเหตุ</label>
               <textarea value={modal.data.notes ?? ''} onChange={e => set('notes', e.target.value)} rows={2}
                 style={{ width: '100%', border: '1px solid var(--border)', borderRadius: 6, padding: '8px 12px', fontSize: 13, outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
-            </div>)}
+            </div>
+            </>)}
 
             {/* รูปหน้างาน — เฉพาะงานติดตั้ง (เก็บที่แถวปฏิทินติดตั้งของออเดอร์นี้) วางไว้บรรทัดล่างสุดก่อนปุ่มบันทึก */}
             {/* IN จากนัดหมาย: ไม่มีแถวปฏิทินเก่าให้เก็บรูป (เดิมแนบแล้วหายเงียบ) → รูปหน้างานแนบที่นัดหมาย AP */}
