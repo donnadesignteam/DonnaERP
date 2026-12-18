@@ -136,7 +136,9 @@ export function itemSectionLines(r: PrintableOrder, opts: PrintOpts = {}): Print
       const calc = realCutMeters(items, { notes: r.notes })
       calc.lines.forEach(l => {
         if (l.skip || !(l.meters > 0) || (l.warn && !/หน้าผ้า/.test(l.warn))) return
-        const m = `* ใช้ผ้า ${l.meters.toFixed(2)} ม.${l.warn ? ' (ไม่รู้หน้าผ้า)' : ''}`
+        // 18ธ.ค.69 user: เกิน 1 ผืน → บอกเมตรต่อผืน "ใช้ผ้า 3.15 ม.(ต่อผืน)" (สายรวบยังเป็นจำนวนรวม)
+        const q = Number(l.qty) || 1
+        const m = q > 1 ? `* ใช้ผ้า ${(l.meters / q).toFixed(2)} ม.(ต่อผืน)${l.warn ? ' (ไม่รู้หน้าผ้า)' : ''}` : `* ใช้ผ้า ${l.meters.toFixed(2)} ม.${l.warn ? ' (ไม่รู้หน้าผ้า)' : ''}`
         cutOf.set(items[l.i], l.tie ? `${m} · สายรวบ ${l.tie.size} ${l.tie.n} เส้น` : m)
       })
     }
