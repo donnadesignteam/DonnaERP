@@ -18,11 +18,12 @@ type InRow = {
   price?: number; courier?: string; orderStatus?: string; isDropoff?: boolean; shippedDate?: string
   noInsert?: boolean   // ใบเก่าจากแท็บจัดส่งแล้ว/สำเร็จ (TikTok) — อัปเดตสถานะได้ แต่ไม่สร้างใหม่
   cancelBy?: 'buyer' | 'system' | ''   // ใครยกเลิก (อ่านจากหน้ารายการ) → ใช้เขียนข้อความแจ้งเข้า LINE
+  taxInvoice?: string   // ใบกำกับภาษีที่ลูกค้าขอ (ชื่อ/เลขผู้เสียภาษี/สาขา/ที่อยู่/เบอร์ หลายบรรทัด) → order_entries.tax_invoice
 }
 // ใบที่บอทเพิ่งย้ายเป็นยกเลิก → extension เอาไปตอบกลับโพสต์ออเดอร์ในกลุ่ม LINE
 type CancelNote = { no: string; platform: string; name: string; date: string | null; by: string }
 const PLATFORMS = ['Shopee', 'Tiktok', 'Lazada'] as const
-type Existing = { id: string; order_number: string; entry_date: string | null; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
+type Existing = { id: string; order_number: string; entry_date: string | null; order_status: string | null; is_dropoff: boolean | null; shipped_at: string | null; customer_name: string | null; tax_invoice: string | null; status_history: { status: string; at: string; by: string | null }[] | null }
 
 const isDelivered = (s: string) => s.includes('สำเร็จ') || s.includes('ได้รับสินค้าแล้ว')
 const isSaveable = (s: string) => !!s && (s.includes('ต้องจัดส่ง') || s.includes('จัดส่งแล้ว') || isDelivered(s))
@@ -161,7 +162,16 @@ export async function POST(req: NextRequest) {
   if (!key || key.length < 16 || req.headers.get('x-sync-key') !== key) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
-  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean; platform?: string; income?: IncomeRow[] } | null
+  const body = await req.json().catch(() => null) as { rows?: InRow[]; xlsx?: string; dry?: boolean; platform?: string; income?: IncomeRow[]; heartbeat?: { bot?: string; version?: string; ok?: boolean; msg?: string } } | null
+  // สัญญาณ "ยังทำงานอยู่" จากบอทเครื่องร้าน (ทุกจบรอบ) → ตาราง bot_heartbeat (sql/bot_heartbeat.sql) ให้ donna-shift เช็ก
+  if (body?.heartbeat) {
+    const h = body.heartbeat
+    const { error } = await supabase.from('bot_heartbeat').upsert({
+      bot: String(h.bot || 'shopee-sync').slice(0, 40), at: new Date().toISOString(),
+      version: String(h.version || '').slice(0, 20), ok: h.ok !== false, msg: String(h.msg || '').slice(0, 500),
+    })
+    return NextResponse.json({ ok: !error, error: error?.message })
+  }
   if (Array.isArray(body?.income)) return applyIncome(body!.income, !!body?.dry, PLATFORMS.find(p => p === body?.platform) ?? 'Shopee')
   // แพลตฟอร์มที่บอทดึงมา (ไม่ส่ง = Shopee แบบเดิม) → ช่อง platform + ชื่อผู้แก้ "บอท Tiktok"
   const platform = PLATFORMS.find(p => p === body?.platform) ?? 'Shopee'
@@ -189,13 +199,14 @@ export async function POST(req: NextRequest) {
   const existing = new Map<string, Existing>()
   for (let i = 0; i < nos.length; i += 200) {
     const { data, error } = await supabase.from('order_entries')
-      .select('id, order_number, entry_date, order_status, is_dropoff, shipped_at, customer_name, status_history')
+      .select('id, order_number, entry_date, order_status, is_dropoff, shipped_at, customer_name, tax_invoice, status_history')
       .in('order_number', nos.slice(i, i + 200))
     if (error) return NextResponse.json({ error: `อ่านฐานข้อมูลไม่สำเร็จ: ${error.message}` }, { status: 500 })
     for (const d of (data ?? []) as Existing[]) if (!existing.has(d.order_number)) existing.set(d.order_number, d)
   }
 
   const now = new Date().toISOString()
+  const taxed: string[] = []
   const inserted: string[] = [], dropoff: string[] = [], shipped: string[] = [], cancelled: string[] = [], dated: string[] = []
   const cancelNotes: CancelNote[] = []
   const insertPayload: Record<string, unknown>[] = []
@@ -218,6 +229,7 @@ export async function POST(req: NextRequest) {
         shipping_datetime: deadline && courier ? calcShipping(deadline, courier) : null,
         status: 'อยู่ในกำหนด',
         order_number: r.orderNumber, notes: null, price: r.price || null,
+        tax_invoice: (r.taxInvoice || '').trim() || null,
         order_status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ',
         is_urgent: delivered,
         shipped_at: delivered ? (r.shippedDate || now) : null,
@@ -231,6 +243,12 @@ export async function POST(req: NextRequest) {
         status_history: [{ status: delivered ? 'จัดส่งแล้ว' : 'รอดำเนินการ', at: now, by: BOT }],
       })
       continue
+    }
+    // ใบกำกับภาษี: เติมให้เฉพาะใบที่ช่องยังว่าง (แอดมินแก้เองแล้วไม่ทับ)
+    const tax = (r.taxInvoice || '').trim()
+    if (tax && !(ex.tax_invoice || '').trim()) {
+      taxed.push(r.orderNumber)
+      if (!dry) await supabase.from('order_entries').update({ tax_invoice: tax, actor_code: null, actor_name: BOT }).eq('id', ex.id)
     }
     // ไฟล์รายงานมีวันชำระจริง → แก้ทับวันที่บอทใส่ไว้ตอนเจอ (เฉพาะใบที่บอทสร้าง — ใบที่แอดมินลง/แก้วันเองไม่ยุ่ง)
     const pay = ymd(r.paymentDate)
@@ -269,5 +287,5 @@ export async function POST(req: NextRequest) {
     const { error } = await supabase.from('order_entries').insert(insertPayload)
     if (error) return NextResponse.json({ error: `เพิ่มออเดอร์ไม่สำเร็จ: ${error.message}`, dropoff, shipped, cancelled }, { status: 500 })
   }
-  return NextResponse.json({ ok: true, dry, fromReport, seen: nos.length, inserted, dropoff, shipped, cancelled, dated, cancelNotes })
+  return NextResponse.json({ ok: true, dry, fromReport, seen: nos.length, inserted, dropoff, shipped, cancelled, dated, taxed, cancelNotes })
 }
