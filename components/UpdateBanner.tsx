@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { readStaffSession } from '@/lib/staffSession'
 import { forceUpdate } from '@/lib/appUpdate'
+import { OUTDATED_EVENT } from '@/lib/appBuild'
 import { usePathname } from 'next/navigation'
 
 // แถบ "มีอัปเดตใหม่" — แก้ปัญหาแอดมินบางคนยังรันโค้ดเก่าค้างอยู่หลายวัน
@@ -85,6 +86,9 @@ export default function UpdateBanner() {
     }
 
     check()
+    // ฐานปฏิเสธการบันทึกเพราะหน้านี้เก่า (lib/supabase.ts) → ขึ้นแถบเลย ไม่ต้องรอรอบเช็ก
+    const onOutdated = () => setStale(true)
+    window.addEventListener(OUTDATED_EVENT, onOutdated)
     const timer = setInterval(check, CHECK_MS)
     const onVisible = () => { if (document.visibilityState === 'visible') check() }
     document.addEventListener('visibilitychange', onVisible)
@@ -94,6 +98,7 @@ export default function UpdateBanner() {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
+      window.removeEventListener(OUTDATED_EVENT, onOutdated)
     }
   }, [onCustomerPage])
 
@@ -113,7 +118,7 @@ export default function UpdateBanner() {
       display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14,
       fontSize: 14, boxShadow: '0 -2px 12px rgba(0,0,0,0.18)',
     }}>
-      <span>มีอัปเดตใหม่ของระบบ — กดอัปเดตเพื่อใช้เวอร์ชันล่าสุด</span>
+      <span>มีอัปเดตใหม่ของระบบ — ต้องกดอัปเดตก่อนถึงจะบันทึกข้อมูลได้</span>
       <button onClick={update} disabled={updating}
         style={{
           border: 'none', borderRadius: 8, padding: '7px 18px', fontSize: 14, fontWeight: 700,

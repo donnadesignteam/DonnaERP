@@ -11,6 +11,10 @@ const RAIL = process.env.NEXT_PUBLIC_RAIL_URL || 'https://donna-rail.vercel.app'
 const CALC = process.env.NEXT_PUBLIC_CALC_URL || 'https://prawattana.github.io/curtaincalculator.github.io-main'
 
 const nextConfig: NextConfig = {
+  // เลขเวอร์ชันฝังลงโค้ดตอน build (lib/appBuild.ts) — หน้าเว็บที่เปิดค้างจะถือเลขเก่าไว้ ฐานเลยรู้ว่าเป็นของเก่า
+  env: {
+    NEXT_PUBLIC_APP_BUILD: process.env.VERCEL_GIT_COMMIT_SHA || `dev-${Date.now()}`,
+  },
   turbopack: {
     root: path.resolve(__dirname),
   },

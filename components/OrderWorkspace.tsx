@@ -1008,6 +1008,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     }
     const oname = (payload.order_number || payload.customer_name || '').toString()
     if (modal.mode === 'add') {
+      // ‼️ งานติดตั้งต้องมาจากนัดหมาย AP เท่านั้น (ฐานกันซ้ำอีกชั้น sql/app_build_guard_20261218.sql)
+      if (payload.is_installation && !(payload as Record<string, unknown>).appointment_id) { setError('งานติดตั้งต้องเลือกนัดหมาย AP ก่อน — เพิ่มรายการ → สั่งพร้อมติดตั้ง → เลือก AP'); return }
       // เลขที่ใบงานนอก DR0001 — ออกเฉพาะงานนอก (งานติดตั้งใช้เลขของปฏิทิน · งานแพลตฟอร์มไม่มีเลข)
       // ‼️ ถามเลขล่าสุดจากฐานตอนกดบันทึก ไม่ใช้เลขในหน้าจอ (แอดมินหลายคนเปิดค้างไว้พร้อมกัน)
       if (!payload.is_installation && OUTSIDE_PLATFORMS.includes(String(payload.platform ?? '')) && !isClaimRow(payload.platform)) {

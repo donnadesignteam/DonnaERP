@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { READ_ONLY } from './readOnly'
+import { APP_BUILD, OUTDATED_EVENT, OUTDATED_MARK } from './appBuild'
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
@@ -80,6 +81,10 @@ if (typeof window !== 'undefined') {
 // บัตรใช้ไม่ได้ (หมดอายุก่อนเวลาเพราะนาฬิกาเครื่องเพี้ยน / เปลี่ยนกุญแจฐาน) → ขอใบใหม่แล้วลองซ้ำครั้งเดียว
 const dbFetch: typeof fetch = async (input, init) => {
   const res = await fetch(input, init)
+  // ฐานปฏิเสธเพราะหน้านี้เป็นเวอร์ชันเก่า (มี deploy ใหม่ระหว่างเปิดค้าง) → ขึ้นแถบอัปเดตทันที
+  if (typeof window !== 'undefined' && res.status >= 400 && res.status < 500 && res.status !== 401) {
+    res.clone().text().then(t => { if (t.includes(OUTDATED_MARK)) window.dispatchEvent(new Event(OUTDATED_EVENT)) }).catch(() => {})
+  }
   if (res.status !== 401 || typeof window === 'undefined' || !dbTok) return res
   const headers = new Headers(init?.headers)
   const sent = headers.get('Authorization')
@@ -93,7 +98,7 @@ const dbFetch: typeof fetch = async (input, init) => {
 // accessToken เอง = ข้าม auth.getSession() (บน Safari ค้างได้ → ปุ่มบันทึกค้าง) — ดูเหตุผลในเว็บจริง
 const raw = createClient(supabaseUrl, supabaseAnonKey, {
   accessToken: async () => (typeof window === 'undefined' ? serverDbToken() : browserDbToken()),
-  global: { fetch: dbFetch },
+  global: { fetch: dbFetch, headers: { 'x-app-build': APP_BUILD } },
 })
 
 // ‼️ โคลนสำหรับลองดีไซน์เท่านั้น (donnaweb-design) — ต่อฐานข้อมูลจริงแบบ "อ่านได้ เขียนไม่ได้"
