@@ -292,8 +292,14 @@ export const shownFields = (it: RawItem): Set<string> => {
   }
   // รางทุกแบบ: ไม่ขึ้นช่อง "แบบ" (รางพร้อมส่งเสมอ — fillItemDefaults ตั้งให้) และช่อง "สูง" (รางมีแค่ความยาว)
   if (String(it.type ?? '').startsWith('ราง')) { s.delete('supply'); s.delete('height') }
+  // ของที่ไม่ใช่ม่าน (กล่องบังราง/เบาะ/หมอน/วอลเปเปอร์/อุปกรณ์): ไม่ขึ้น แบบ/กว้าง/สูง (ยกเว้นมีข้อมูลอยู่แล้ว) · กด "ทุกช่อง" ถ้าจะกรอก
+  if (NON_CURTAIN.test(String(it.type ?? ''))) for (const k of ['supply', 'width', 'height'] as const) {
+    if (k === 'supply' || it[k] === '' || it[k] == null || Number(it[k]) === 0) s.delete(k)
+  }
   return s
 }
+// 18ธ.ค.69 ชนิดที่ไม่ใช่ม่าน — ฟอร์มเหลือ ประเภท จำนวน หน่วย (+ห้อง/ราคา) ไม่เตือนช่องขนาดว่าง
+export const NON_CURTAIN = /^(กล่องบังราง|เบาะ|หมอน|วอลเปเปอร์|พุก|สกรู|ลูกล้อ|ตัวสไลด์|หัวปิดราง|ลวดสลิง)/
 
 // ช่องที่พิมพ์แล้วขึ้นคำที่เคยลงไว้ (ช่องตัวเลข/กระดูม/หมายเหตุ/ราคา ไม่ต้อง — ค่าไม่ซ้ำกัน)
 const SUGGEST_KEYS = ['type', 'eyelet_color', 'rail_head', 'pleat', 'hook_type', 'rail_color', 'opacity', 'model', 'slat_size',
@@ -355,7 +361,7 @@ export const railNoField = (it: RawItem, key: string) => String(it.type ?? '').s
 // ช่องที่ "ต้องกรอก" แต่ยังว่าง → ไฮไลต์น้ำตาลตอนเพิ่ม/แก้รายการ (ไม่บล็อกการบันทึก แค่เตือนตา)
 // ต้องกรอกทุกชิ้น: ประเภท จำนวน หน่วย · กว้าง/สูง เฉพาะสินค้าที่ตัดตามขนาด (ราง = กว้างอย่างเดียว)
 // เบาะสำเร็จ/หมอน/วอลเปเปอร์/อุปกรณ์ ไม่มีขนาดก็ได้ ไม่ต้องเตือน
-const SIZED_TYPE = /^(ม่าน|มู่ลี่|มุ้ง|กล่องบังราง|เบาะนั่งฟองน้ำ)/
+const SIZED_TYPE = /^(ม่าน|มู่ลี่|มุ้ง)/
 export function itemFieldMissing(it: RawItem, key: string): boolean {
   const v = it[key as keyof RawItem]
   const empty = v == null || String(v).trim() === '' || ((key === 'quantity' || key === 'width' || key === 'height') && Number(v) === 0)

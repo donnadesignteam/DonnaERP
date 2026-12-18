@@ -11,7 +11,7 @@ import { useResync, resyncOnReconnect } from '@/lib/useResync'
 import { changedOnly } from '@/lib/changedOnly'
 import { fetchAllRows } from '@/lib/fetchAll'
 import { setPageCache, peekPageCache, useRestorePageCache } from '@/lib/pageCache'
-import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, visibleItemCols, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, fixHalfCm, emptyItem as emptyRawItem } from '@/lib/itemFormat'
+import { formatItemLines, railKind, railSplit, railLayers, railIssues, normalizeRailColor, ITEM_FIELDS, ITEM_FIELD_OPTIONS, shownFields, ITEM_INSTALL_FIELDS, railNoField, itemFieldMissing, itemInputValue, buildItemSuggestions, fixHalfCm, emptyItem as emptyRawItem } from '@/lib/itemFormat'
 import { railLink } from '@/lib/rail'
 import { installSerial, formatSerial, matchSerial, serialNum } from '@/lib/serialNo'
 import { AP_TECHS } from '@/lib/appointmentMeta'
@@ -567,7 +567,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [itemsPasteText, setItemsPasteText] = useState('')
   const [itemsModalPasteText, setItemsModalPasteText] = useState('')
   const [itemsModalLoading, setItemsModalLoading] = useState(false)
-  const [itemsShowAll, setItemsShowAll] = useState(false)   // ตารางรายการสินค้า: โชว์ทุกช่อง (ปกติโชว์เฉพาะช่องที่เกี่ยวข้อง)
+  const [itemsCardAll, setItemsCardAll] = useState<number[]>([])   // ป๊อปอัปรายการสินค้า: การ์ดที่กดขอดูทุกช่อง (index)   // ตารางรายการสินค้า: โชว์ทุกช่อง (ปกติโชว์เฉพาะช่องที่เกี่ยวข้อง)
   const [itemsModalError, setItemsModalError] = useState('')
   const [openAction, setOpenAction] = useState<string | null>(null)
   const [actionRect, setActionRect] = useState<DOMRect | null>(null)
@@ -2364,6 +2364,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     photoReqRef.current = `items:${r.id}`
     const f = feeOf(r)
     const fv = f?.amount != null ? String(f.amount) : ''
+    setItemsCardAll([])
     setItemsModal({ id: r.id, items: Array.isArray(r.items) ? r.items : [], instId: null, isInst: !!r.is_installation,
       fee: f ? { key: r.is_installation ? 'install_fee' : 'ship_fee', label: f.label, val: fv, orig: fv } : null })
     setItemsModalPasteText('')
@@ -6063,71 +6064,52 @@ ${body}
               {itemsModalLoading && <div style={{ marginTop: 10 }}><ReadingNotice text="กำลังแปลงรายการ…" sub="ใช้เวลาประมาณ 10-40 วินาที" /></div>}
             </div>
 
-            {/* Editable table — โชว์เฉพาะช่องที่เกี่ยวกับสินค้าในใบนี้ (กด "ทุกช่อง" ถ้าอยากกรอกช่องอื่น) */}
-            {(() => {
-            const cols = visibleItemCols(itemsModal.items, itemsShowAll, itemsModal.isInst ? ITEM_INSTALL_FIELDS : [])
-            return (
-            <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 6 }}>
-              <button onClick={() => setItemsShowAll(v => !v)}
-                style={{ fontSize: 11, padding: '5px 14px', border: '1px solid var(--border-2)', borderRadius: 999, background: itemsShowAll ? 'var(--cream)' : 'var(--cream-2)', color: itemsShowAll ? 'var(--brand)' : 'var(--ink-3)', cursor: 'pointer', fontWeight: 600, fontFamily: 'inherit' }}>
-                {itemsShowAll ? 'โชว์เฉพาะช่องที่ใช้' : `ทุกช่อง (${ITEM_FIELDS.length - cols.length} ช่องที่ซ่อนอยู่)`}
-              </button>
-            </div>
-            <div style={{ border: '1px solid var(--border-2)', borderRadius: 16, overflow: 'auto', marginBottom: 14 }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-                <thead>
-                  <tr style={{ background: 'var(--cream)', borderBottom: '1px solid var(--border)' }}>
-                    {['#', ...cols.map(([lbl]) => lbl)].map(h => (
-                      <th key={h} style={{ padding: '10px 12px', textAlign: 'left', fontWeight: 600, color: '#8A6142', whiteSpace: 'nowrap' }}>{h}</th>
+            {/* 18ธ.ค.69 การ์ดทีละรายการ แบบเดียวกับฟอร์มลงออเดอร์ (เดิมเป็นตารางคอลัมน์) — โชว์เฉพาะช่องที่ใช้ กด "ทุกช่อง" ต่อการ์ด */}
+            <div style={{ marginBottom: 14 }}>
+              {itemsModal.items.length === 0 && (
+                <div style={{ padding: 20, textAlign: 'center', color: 'var(--ink-4)', fontSize: 12, border: '1px solid var(--border-2)', borderRadius: 16 }}>
+                  ยังไม่มีรายการ — วางข้อความด้านบนแล้วกดแปลง หรือกดเพิ่มแถว
+                </div>
+              )}
+              {itemsModal.items.map((item, idx) => {
+                const shown = shownFields(item)
+                if (itemsModal.isInst) ITEM_INSTALL_FIELDS.forEach(k => shown.add(k))
+                const fields = (itemsCardAll.includes(idx) ? ITEM_FIELDS : ITEM_FIELDS.filter(([, key]) => shown.has(key as string))).filter(([, key]) => !railNoField(item, key as string))
+                const hidden = ITEM_FIELDS.length - fields.length
+                const upd = (key: string, v: unknown) => setItemsModal(m => m ? { ...m, items: m.items.map((it, i) => i === idx ? fillFabricOnEdit(it, key, v) : it) } : null)
+                return (
+                <div key={idx} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: '10px 12px', marginBottom: 8, background: 'var(--bg)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                    <span style={{ fontSize: 11, color: 'var(--ink-4)', fontWeight: 500 }}>รายการที่ {idx + 1}</span>
+                    <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+                      <button type="button" onClick={() => setItemsCardAll(prev => prev.includes(idx) ? prev.filter(i => i !== idx) : [...prev, idx])}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--ink-3)', cursor: 'pointer', fontSize: 11, padding: 0 }}>
+                        {hidden > 0 ? `ทุกช่อง (+${hidden})` : 'โชว์เฉพาะช่องที่ใช้'}
+                      </button>
+                      <button type="button" onClick={() => { setItemsModal(m => m ? { ...m, items: m.items.filter((_, i) => i !== idx) } : null); setItemsCardAll([]) }}
+                        style={{ border: 'none', background: 'transparent', color: 'var(--red)', cursor: 'pointer', fontSize: 12, padding: 0 }}>ลบ</button>
+                    </div>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: '6px 8px' }}>
+                    {fields.map(([lbl, key, type]) => (
+                      <div key={key} style={key === 'type' ? { gridColumn: 'span 2' } : undefined}>
+                        <label style={{ fontSize: 11, color: 'var(--ink-4)', display: 'block', marginBottom: 2 }}>{lbl}</label>
+                        {ITEM_FIELD_OPTIONS[key] ? (
+                          <ThemedSelect value={String(item[key] ?? ITEM_FIELD_OPTIONS[key][0])} options={ITEM_FIELD_OPTIONS[key]}
+                            onChange={v => upd(key as string, v)} style={{ width: '100%' }} />
+                        ) : (
+                        <SuggestInput type={type} missing={itemFieldMissing(item, key as string)} step={type === 'number' ? (key === 'floors' ? '1' : '0.01') : undefined}
+                          value={item[key] == null ? '' : String(item[key])} suggestions={itemSuggest[key as string]}
+                          onChange={v => upd(key as string, itemInputValue(key, v))}
+                          style={{ width: '100%' }} />
+                        )}
+                      </div>
                     ))}
-                    <th style={{ padding: '10px 12px', position: 'sticky', right: 0, background: 'var(--cream)', zIndex: 1 }} />
-                  </tr>
-                </thead>
-                <tbody>
-                  {itemsModal.items.map((item, idx) => (
-                    <tr key={idx} style={{ borderBottom: '1px solid var(--border)' }}>
-                      <td style={{ padding: '6px 10px', color: 'var(--ink-4)', fontWeight: 500, width: 28 }}>{idx + 1}</td>
-                      {cols.map(([, key, type, w]) => (
-                        <td key={key} style={{ padding: '4px 6px' }}>
-                          {railNoField(item, key) ? <span style={{ display: 'inline-block', width: w, color: 'var(--ink-4)', fontSize: 12, textAlign: 'center' }}>—</span> : ITEM_FIELD_OPTIONS[key] ? (
-                            <ThemedSelect value={String(item[key] ?? ITEM_FIELD_OPTIONS[key][0])} options={ITEM_FIELD_OPTIONS[key]}
-                              onChange={v => setItemsModal(m => m ? { ...m, items: m.items.map((it, i) => i === idx ? fillFabricOnEdit(it, key as string, v) : it) } : null)}
-                              style={{ width: w, borderRadius: 4, padding: '4px 6px' }} />
-                          ) : (
-                          <SuggestInput
-                            type={type} missing={itemFieldMissing(item, key as string)}
-                            step={type === 'number' ? '0.01' : undefined}
-                            value={item[key] == null ? '' : String(item[key])} suggestions={itemSuggest[key as string]}
-                            onChange={v => {
-                              const val = itemInputValue(key, v)
-                              // แก้รหัสสี/ชื่อสี → เติมอีกช่อง + ชนิดผ้าให้เอง (lib/fabrics.ts)
-                              setItemsModal(m => m ? { ...m, items: m.items.map((it, i) => i === idx ? fillFabricOnEdit(it, key as string, val) : it) } : null)
-                            }}
-                            style={{ width: w, borderRadius: 4, padding: '4px 6px' }}
-                          />
-                          )}
-                        </td>
-                      ))}
-                      <td style={{ padding: '4px 8px', position: 'sticky', right: 0, background: 'var(--surface)', boxShadow: '-2px 0 4px rgba(0,0,0,0.04)' }}>
-                        <button onClick={() => setItemsModal(m => m ? { ...m, items: m.items.filter((_, i) => i !== idx) } : null)}
-                          style={{ border: 'none', background: 'transparent', color: 'var(--red)', cursor: 'pointer', fontSize: 13, padding: '2px 4px', whiteSpace: 'nowrap' }}>ลบ</button>
-                      </td>
-                    </tr>
-                  ))}
-                  {itemsModal.items.length === 0 && (
-                    <tr>
-                      <td colSpan={cols.length + 2} style={{ padding: '20px', textAlign: 'center', color: 'var(--ink-4)', fontSize: 12 }}>
-                        ยังไม่มีรายการ — วางข้อความด้านบนแล้วกดแปลง หรือกดเพิ่มแถว
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                  </div>
+                </div>
+                )
+              })}
             </div>
-            </>
-            )
-            })()}
 
             <button onClick={() => setItemsModal(m => m ? { ...m, items: [...m.items, emptyItem()] } : null)}
               style={{ fontSize: 12, padding: '6px 16px', border: '1px solid var(--border-2)', borderRadius: 999, color: 'var(--brand)', background: 'var(--cream-2)', cursor: 'pointer', marginBottom: 16, fontWeight: 600, fontFamily: 'inherit' }}>
