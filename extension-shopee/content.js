@@ -328,7 +328,43 @@ function pageIncome(from, to) {
   })
 }
 
+// ── Shopee ใบกำกับภาษี (v1.13.0 · 18ธ.ค.69) ──
+// ข้อมูลใบกำกับของผู้ซื้อไม่มีใน JSON (get_one_order ปิดบัง/เข้ารหัส) → โผล่เฉพาะหน้ารายละเอียดออเดอร์ หัวข้อ "ใบกำกับภาษี"
+// ทดสอบกับ 261209F54R33D2: บรรทัด หัวข้อ → Details/Copy → ป้าย/ค่า สลับกัน (ชื่อ-นามสกุล, ที่อยู่, ประเภทสาขา, หมายเลขประจำตัวผู้เสียภาษี, Phone, อีเมล)
+// เลขคำสั่งซื้อ → order_id (ไว้เปิดหน้ารายละเอียด) ผ่าน API ค้นหาเดียวกับหน้ารายการ
+async function shOrderId(sn) {
+  const cds = (document.cookie.match(/(?:^|; )SPC_CDS=([^;]+)/) || [])[1]
+  if (!cds) return null
+  const r = await fetch(`/api/v3/order/search_order_list_index?SPC_CDS=${cds}&SPC_CDS_VER=2`, {
+    method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ order_list_tab: 100, entity_type: 1, pagination: { from_page_number: 1, page_number: 1, page_size: 40 }, filter: { fulfillment_type: 0, is_drop_off: 0, fulfillment_source: 0 }, sort: { sort_type: 3, ascending: false }, search_param: { keyword: sn, category: 1 } }),
+  }).then(x => x.json()).catch(() => null)
+  const id = r && r.data && r.data.index_list && r.data.index_list[0] && r.data.index_list[0].order_id
+  return id ? String(id) : null
+}
+const SH_TAX_LABELS = [
+  [/^ชื่อ/, 'ชื่อ'], [/^หมายเลขประจำตัวผู้เสียภาษี|^เลขประจำตัวผู้เสียภาษี/, 'เลขผู้เสียภาษี'],
+  [/สาขา/, 'สาขา'], [/^ที่อยู่/, 'ที่อยู่'], [/^phone$|^เบอร์|^โทรศัพท์|^หมายเลขโทรศัพท์/i, 'เบอร์'],
+]
+const SH_TAX_ORDER = ['ชื่อ', 'เลขผู้เสียภาษี', 'สาขา', 'ที่อยู่', 'เบอร์']
+// อ่านหัวข้อ "ใบกำกับภาษี" ในหน้ารายละเอียด → ข้อความหลายบรรทัด · ไม่มีหัวข้อ = ลูกค้าไม่ได้ขอ ('')
+function shTaxFromPage() {
+  const lines = (document.body.innerText || '').split('\n').map(s => s.trim()).filter(Boolean)
+  const start = lines.indexOf('ใบกำกับภาษี')
+  if (start < 0) return ''
+  const got = {}
+  for (let i = start + 1; i < Math.min(lines.length - 1, start + 30); i++) {
+    const l = lines[i]
+    if (/^อีเมล|^email|^รายละเอียดการชำระเงิน|^แชท/i.test(l)) break
+    const hit = SH_TAX_LABELS.find(([re]) => re.test(l))
+    if (hit && !got[hit[1]]) { got[hit[1]] = lines[i + 1]; i++ }
+  }
+  return SH_TAX_ORDER.filter(k => got[k]).map(k => `${k}: ${got[k]}`).join('\n')
+}
+
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m && m.type === 'sh-order-id' && !IS_TT && !IS_LZ) { shOrderId(m.sn).then(id => reply({ id })); return true }
+  if (m && m.type === 'sh-tax' && !IS_TT && !IS_LZ) { reply({ found: (document.body.innerText || '').includes('ใบกำกับภาษี'), text: shTaxFromPage() }); return }
   if (m && m.type === 'income') { pageIncome(m.from || 0, m.to || 30).then(reply); return true }
   if (m && m.type === 'do-report') doReport()
   // Shopee: กดหน้าถัดไป (ใบพร้อมส่งกำหนดส่งสั้น ตกไปหน้าท้ายๆ) → hook ดักคำตอบหน้าใหม่เอง

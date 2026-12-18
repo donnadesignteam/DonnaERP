@@ -264,6 +264,32 @@ async function fillTtNames(c, tab, rows) {
   return got - nos.length   // ติดลบ = กดดูชื่อไม่สำเร็จบางใบ
 }
 
+// Shopee ใบกำกับภาษี: ข้อมูลอยู่แค่หน้ารายละเอียดออเดอร์ → เปิดดูใบที่ต้องจัดส่งทีละใบ (ใบละครั้ง จำผลไว้) ≤ SH_TAX_MAX ใบ/รอบ
+// ผล: shTax[เลขคำสั่งซื้อ] = ข้อความ ('' = ไม่ได้ขอ) · ส่งไปกับแถวเป็น taxInvoice → donnaweb เติมช่องใบกำกับภาษีให้ (ไม่ทับที่แอดมินกรอก)
+const SH_TAX_MAX = 10
+async function fillShTax(tab, rows) {
+  const { shTax = {} } = await chrome.storage.local.get('shTax')
+  const need = rows.filter(r => /ต้องจัดส่ง/.test(r.orderStatus || '') && !(r.orderNumber in shTax)).slice(0, SH_TAX_MAX)
+  for (const r of need) {
+    const id = await chrome.tabs.sendMessage(tab.id, { type: 'sh-order-id', sn: r.orderNumber }).then(x => x && x.id).catch(() => null)
+    if (!id) continue
+    await chrome.tabs.update(tab.id, { url: `https://seller.shopee.co.th/portal/sale/order/${id}` })
+    await waitLoaded(tab.id)
+    let res = null
+    for (let i = 0; i < 4; i++) {   // หน้ารายละเอียดเรนเดอร์ช้า รอจนหัวข้อออเดอร์ขึ้น
+      await sleep(3000)
+      res = await chrome.tabs.sendMessage(tab.id, { type: 'sh-tax' }).catch(() => null)
+      if (res && (res.found || i >= 1)) break
+    }
+    if (res) shTax[r.orderNumber] = res.text || ''
+  }
+  const keep = Object.entries(shTax).slice(-1500)
+  await chrome.storage.local.set({ shTax: Object.fromEntries(keep) })
+  let n = 0
+  for (const r of rows) if (shTax[r.orderNumber]) { r.taxInvoice = shTax[r.orderNumber]; n++ }
+  return n
+}
+
 async function runSync() {
   if (running) return
   running = true
@@ -306,7 +332,9 @@ async function runSync() {
     } else {
       await loginAlert(c, 'Shopee', false)
       try {
+        const taxN = await fillShTax(tab, rows).catch(() => 0)
         const r = await postRows(c, 'Shopee', rows, c.dry)
+        if (taxN) r.msg += ` · ใบกำกับ ${r.j.taxed?.length || 0}`
         msgs.push(r.msg); total += r.n; dryAny = dryAny || !!c.dry
         await plat('Shopee', 'ok', r.msg.replace(/^Shopee:? ?/, ''))
         await queueLine(r.j.cancelNotes)
@@ -378,7 +406,19 @@ async function runSync() {
   } finally {
     running = false; clearInterval(alive)
     chrome.storage.local.remove('syncRunning')
+    heartbeat()
   }
+}
+// ส่งสัญญาณ "ยังทำงานอยู่" ให้ donnaweb ทุกจบรอบ (ตาราง bot_heartbeat) → หน้าเว็บ donna-shift ใช้ดูว่าบอทเครื่องร้านยังเดินไหม
+async function heartbeat() {
+  try {
+    const c = await cfg(), { status = {} } = await chrome.storage.local.get('status')
+    if (!c.key || !c.server) return
+    await fetch(c.server.replace(/\/$/, '') + '/api/shopee-sync', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-sync-key': c.key },
+      body: JSON.stringify({ heartbeat: { bot: 'shopee-sync', version: chrome.runtime.getManifest().version, ok: status.ok !== false, msg: String(status.msg || '').slice(0, 500) } }),
+    })
+  } catch {}
 }
 
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
