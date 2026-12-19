@@ -109,6 +109,7 @@ function toRows(data) {
 // latest_rts_time = กำหนดส่ง (deadline) · payment_total/grand_total = ราคา · shipment_provider_info.name = ขนส่ง
 const IS_TT = location.hostname === 'seller-th.tiktok.com'
 const TT_STATUS = { to_ship: 'ที่ต้องจัดส่ง', shipped: 'จัดส่งแล้ว (กำลังส่ง)', completed: 'สำเร็จแล้ว', cancellation: 'ยกเลิกแล้ว' }
+const TT_CODE = { 101: TT_STATUS.to_ship, 102: TT_STATUS.shipped, 103: TT_STATUS.completed, 104: TT_STATUS.cancellation }
 function ttCourier(s) {
   const t = String(s || '').trim()
   if (/^j\W*t\b/i.test(t)) return 'J&T Express'
@@ -118,8 +119,7 @@ function ttCourier(s) {
 }
 function ttRows(data) {
   const tab = new URLSearchParams(location.search).get('tab') || ''
-  const st = TT_STATUS[tab]
-  if (!st || !/^\/order\/?$/.test(location.pathname)) return []
+  if (!TT_STATUS[tab] || !/^\/order\/?$/.test(location.pathname)) return []
   const list = data && data.data && Array.isArray(data.data.main_orders) ? data.data.main_orders : []
   const old = Date.now() - 7 * 86400_000
   const out = []
@@ -127,6 +127,10 @@ function ttRows(data) {
     const tr = o.trade_order_module || {}
     const sn = String(o.main_order_id || tr.main_order_id || '')
     if (!/^\d{10,20}$/.test(sn)) continue
+    // ‼️ สถานะเอาจากตัวออเดอร์เอง ไม่เอาจากชื่อแท็บใน URL — 12-19 ธ.ค. 69 คำตอบรายการแท็บอื่นมาถึงตอน URL เป็น cancellation
+    // บอทเลยยกเลิกใบที่ต้องจัดส่งผิด 45 ใบ · 101 ต้องจัดส่ง / 102 ส่งแล้ว / 103 สำเร็จ / 104 ยกเลิก · ค่าอื่นข้าม
+    const st = TT_CODE[Number(((o.order_status_module || [])[0] || {}).main_order_status)]
+    if (!st) continue
     const dv = (o.delivery_module || [])[0] || {}
     const created = toDate(tr.create_time)
     // ใบยกเลิก: reverse_from 1 = ผู้ซื้อกดยกเลิก (เหตุผล "ไม่ต้องการแล้ว/มีราคาที่ดีกว่า" ฯลฯ) · เหตุผลมีคำว่าระบบ/อัตโนมัติ = ระบบยกเลิก
