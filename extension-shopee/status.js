@@ -75,3 +75,6 @@ if (location.search.includes('full')) { document.body.classList.add('full'); doc
 chrome.storage.onChanged.addListener(render)
 setInterval(render, 30000)
 render()
+
+// เลขเวอร์ชันข้างหัวข้อ — ดูได้เลยว่าเครื่องร้านลงตัวไหนอยู่
+{ const v = document.getElementById('ver'); if (v) v.textContent = 'v' + chrome.runtime.getManifest().version }

@@ -48,3 +48,6 @@ $('now').onclick = async () => { await chrome.runtime.sendMessage({ type: 'sync-
 $('reportNow').onclick = async () => { await chrome.runtime.sendMessage({ type: 'report-now' }); $('report').textContent = 'กำลังโหลดรายงาน… (1–3 นาที)' }
 chrome.storage.onChanged.addListener(loadStatus)
 loadForm(); loadStatus()
+
+// เลขเวอร์ชันข้างหัวข้อ — ดูได้เลยว่าเครื่องร้านลงตัวไหนอยู่
+{ const v = document.getElementById('ver'); if (v) v.textContent = 'v' + chrome.runtime.getManifest().version }
