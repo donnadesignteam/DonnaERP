@@ -9,6 +9,7 @@ export type MoneyOrder = {
   price?: number | string | null
   ship_fee?: number | string | null
   install_fee?: number | string | null
+  discount?: number | string | null   // ส่วนลด (บาท) — price หักแล้ว
   payment_status?: string | null
   paid_amount?: number | string | null
   deposit?: number | string | null
@@ -29,7 +30,8 @@ export function feeOf(r: MoneyOrder): { label: 'ค่าส่ง' | 'ค่า
 }
 export const feeText = (r: MoneyOrder) => {
   const f = feeOf(r)
-  return f && f.amount != null ? `${f.label} ${f.amount ? baht(f.amount) : 'ฟรี'}` : ''
+  const disc = f ? n(r.discount) : null
+  return [f && f.amount != null ? `${f.label} ${f.amount ? baht(f.amount) : 'ฟรี'}` : '', disc ? `ส่วนลด ${baht(disc)}` : ''].filter(Boolean).join(' · ')
 }
 
 // ชำระแล้ว / เหลือชำระ — กติกาเดียวกับคอลัมน์ "ชำระแล้ว" + "ยอดชำระก่อนจัดส่ง/หลังติดตั้ง"
@@ -50,10 +52,11 @@ export function moneyLines(r: MoneyOrder): string[] {
   // มีค่าส่ง/ค่าติดตั้ง → รวม (ค่าสินค้า) · ค่าส่ง · รวมทั้งหมด · ไม่มี → รวมทั้งหมดบรรทัดเดียว
   const out: string[] = []
   const f = feeOf(r)
-  if (f && f.amount != null) {
-    out.push(`รวม ${baht(price - f.amount)} บาท`)
-    out.push(f.amount ? `${f.label} ${baht(f.amount)} บาท` : `${f.label} ฟรี`)
-  }
+  const disc = n(r.discount) || 0
+  const fee = f && f.amount != null ? f.amount : null
+  if (fee != null || disc) out.push(`รวม ${baht(price - (fee ?? 0) + disc)} บาท`)
+  if (disc) out.push(`ส่วนลด ${baht(disc)} บาท`)
+  if (f && fee != null) out.push(fee ? `${f.label} ${baht(fee)} บาท` : `${f.label} ฟรี`)
   out.push(`รวมทั้งหมด ${baht(price)} บาท`)
   const { paid, remain } = payOf(r)
   if (remain === 0) out.push('ชำระครบแล้ว')

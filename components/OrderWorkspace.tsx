@@ -152,6 +152,7 @@ type Entry = {
   paid_amount: number | null   // ยอดที่ลูกค้าชำระมาแล้ว (กรอกเอง) — ที่เหลือ = ยอดทั้งหมด − ยอดนี้
   ship_fee?: number | null     // ค่าส่ง (งานนอก) · ค่าติดตั้ง (งานติดตั้ง) = รวมอยู่ในยอดทั้งหมดแล้ว แค่บอกว่าเท่าไหร่ (sql/add_order_fees.sql)
   install_fee?: number | null
+  discount?: number | null     // ส่วนลด (บาท) — ยอดทั้งหมด = รายการ + ค่าส่ง/ค่าติดตั้ง − ส่วนลด (sql/add_order_discount.sql)
   order_assigned: string
   created_at: string
   updated_at: string
@@ -559,7 +560,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [modalItems, setModalItems] = useState<Item[]>([])
   // fee = แถว "+ ค่าส่ง/ค่าติดตั้ง" ท้ายรายการ (เฉพาะงานนอก/งานติดตั้ง) — val เป็นข้อความในช่อง, orig = ค่าเดิมไว้เทียบว่าแก้ไหม
-  const [itemsModal, setItemsModal] = useState<{ id: string; items: Item[]; instId: string | null; isInst?: boolean; fee?: { key: 'ship_fee' | 'install_fee'; label: string; val: string; orig: string } | null } | null>(null)
+  const [itemsModal, setItemsModal] = useState<{ id: string; items: Item[]; instId: string | null; isInst?: boolean; fee?: { key: 'ship_fee' | 'install_fee'; label: string; val: string; orig: string } | null; disc?: { val: string; orig: string } | null } | null>(null)
   // คำแนะนำในช่องรายการสินค้า = คำที่เคยลงในออเดอร์ที่โหลดอยู่ (ไม่ดึงฐานเพิ่ม)
   const itemSuggest = useMemo(() => buildItemSuggestions(rows.map(r => r.items)), [rows])
   // รูปหน้างาน (งานติดตั้ง) — คอมโพเนนต์กลางตัวเดียวกับหน้างานติดตั้ง
@@ -992,7 +993,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       tax_invoice: (d.tax_invoice ?? '').trim() || null,
       price: d.price ? Number(d.price) : null,
       // ค่าส่ง/ค่าติดตั้ง — ส่งเฉพาะตอนมีคอลัมน์แล้ว (แถวที่โหลดมามีคีย์นี้) หรือกรอกค่ามา · ยังไม่รัน sql/add_order_fees.sql ก็บันทึกออเดอร์ได้ปกติ
-      ...(['ship_fee', 'install_fee'] as const).reduce((o, k) => {
+      ...(['ship_fee', 'install_fee', 'discount'] as const).reduce((o, k) => {
         const v = (d as Record<string, unknown>)[k]
         return k in d || (v != null && String(v) !== '') ? { ...o, [k]: v != null && String(v) !== '' ? Number(v) : null } : o
       }, {} as Record<string, number | null>),
@@ -2258,6 +2259,7 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
       // ‼️ ใช้ isInstallForm (แก้ไขออเดอร์ติดตั้งเดิม addType ไม่ใช่ install → ค่าติดตั้งเคยไม่ลงช่อง)
       const fee = isInstallForm ? o.install_fee : o.ship_fee
       if (fee != null && fee !== '') set(isInstallForm ? 'install_fee' : 'ship_fee', String(fee))
+      if (o.discount != null && o.discount !== '' && Number(o.discount) > 0) set('discount', String(o.discount))
       if (o.payment_status) set('payment_status', String(o.payment_status))
       if (o.notes) set('notes', String(o.notes))
       // บริษัทจัดส่งท้ายออเดอร์แพลตฟอร์ม — กรอกให้เฉพาะที่ตรงกับตัวเลือกในระบบ (กันชื่อแปลกๆ ทำให้ช่องว่างเปล่า)
@@ -2366,7 +2368,8 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
     const fv = f?.amount != null ? String(f.amount) : ''
     setItemsCardAll([])
     setItemsModal({ id: r.id, items: Array.isArray(r.items) ? r.items : [], instId: null, isInst: !!r.is_installation,
-      fee: f ? { key: r.is_installation ? 'install_fee' : 'ship_fee', label: f.label, val: fv, orig: fv } : null })
+      fee: f ? { key: r.is_installation ? 'install_fee' : 'ship_fee', label: f.label, val: fv, orig: fv } : null,
+      disc: f ? { val: r.discount != null ? String(r.discount) : '', orig: r.discount != null ? String(r.discount) : '' } : null })
     setItemsModalPasteText('')
     ph.begin([], null)
     if (!r.is_installation) return
@@ -5733,21 +5736,39 @@ ${body}
                 const label = ft === 'install' ? 'ค่าติดตั้ง' : 'ค่าส่ง'
                 const feeRaw = modal.data[k]
                 const fee = feeRaw != null && String(feeRaw) !== '' ? Number(feeRaw) : 0
+                const discRaw = modal.data.discount
+                const disc = discRaw != null && String(discRaw) !== '' ? Number(discRaw) : 0
                 const priced = modalItems.length > 0 && modalItems.every(it => it.price != null && !isNaN(Number(it.price)))
-                const sum = priced ? modalItems.reduce((t, it) => t + Number(it.price), 0) + fee : null
+                const goods = priced ? modalItems.reduce((t, it) => t + Number(it.price), 0) : null
+                const sum = goods != null ? Math.round((goods + fee - disc) * 100) / 100 : null
                 const cur = modal.data.price != null && String(modal.data.price) !== '' ? Number(modal.data.price) : null
+                const numInp = { width: 110, border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box' as const, textAlign: 'right' as const }
                 return (
                   <div style={{ border: '1px dashed var(--border-2)', borderRadius: 8, padding: '8px 12px', background: 'var(--cream-2)' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap' }}>+ {label}</span>
-                      <input type="number" step="0.01" value={feeRaw ?? ''} onChange={e => set(k, e.target.value)} placeholder="0"
-                        style={{ width: 110, border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box', textAlign: 'right' }} />
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', width: 78 }}>+ {label}</span>
+                      <input type="number" step="0.01" value={feeRaw ?? ''} onChange={e => set(k, e.target.value)} placeholder="0" style={numInp} />
                       <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>บาท</span>
                       <span style={{ fontSize: 11, color: 'var(--ink-4)', marginLeft: 'auto' }}>รวมอยู่ในยอดทั้งหมด</span>
                     </div>
+                    {/* ส่วนลด — ยอดทั้งหมดต่ำกว่ารายการเพราะลดให้ลูกค้า จดไว้ตรงนี้ (Donna Shift หักก่อนเทียบยอด) */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', width: 78 }}>− ส่วนลด</span>
+                      <input type="number" step="0.01" min="0" value={discRaw ?? ''} onChange={e => set('discount', e.target.value)} placeholder="0" style={numInp} />
+                      <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>บาท</span>
+                      {goods != null && goods > 0 && disc > 0 && (
+                        <span style={{ fontSize: 11, color: 'var(--ink-4)' }}>({(Math.round(disc / (goods + fee) * 1000) / 10).toLocaleString('th-TH')}%)</span>
+                      )}
+                      {goods != null && cur != null && !disc && cur < goods + fee && (
+                        <button type="button" onClick={() => set('discount', String(Math.round((goods + fee - cur) * 100) / 100))}
+                          style={{ marginLeft: 'auto', border: 'none', background: 'transparent', color: 'var(--blue)', cursor: 'pointer', fontSize: 12, padding: 0, fontWeight: 600 }}>
+                          ยอดทั้งหมดต่ำกว่ารายการ {(goods + fee - cur).toLocaleString('th-TH')} — ใส่เป็นส่วนลด
+                        </button>
+                      )}
+                    </div>
                     {sum != null && (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6, fontSize: 12, color: 'var(--ink-3)' }}>
-                        <span>รายการ {(sum - fee).toLocaleString('th-TH')}{fee ? ` + ${label} ${fee.toLocaleString('th-TH')}` : ''} = <b style={{ color: 'var(--ink)' }}>{sum.toLocaleString('th-TH')}</b> บาท</span>
+                        <span>รายการ {goods!.toLocaleString('th-TH')}{fee ? ` + ${label} ${fee.toLocaleString('th-TH')}` : ''}{disc ? ` − ส่วนลด ${disc.toLocaleString('th-TH')}` : ''} = <b style={{ color: 'var(--ink)' }}>{sum.toLocaleString('th-TH')}</b> บาท</span>
                         {cur !== sum && (
                           <button type="button" onClick={() => set('price', String(sum))}
                             style={{ border: 'none', background: 'transparent', color: 'var(--blue)', cursor: 'pointer', fontSize: 12, padding: 0, fontWeight: 600 }}>ใช้เป็นยอดทั้งหมด</button>
@@ -6127,6 +6148,17 @@ ${body}
                 <span style={{ fontSize: 11, color: 'var(--ink-4)', marginLeft: 'auto' }}>รวมอยู่ในยอดทั้งหมด</span>
               </div>
             )}
+            {/* − ส่วนลด (บาท) — ยอดทั้งหมดหักแล้ว (sql/add_order_discount.sql) */}
+            {itemsModal.disc && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px dashed var(--border-2)', borderRadius: 8, padding: '8px 12px', background: 'var(--cream-2)', marginBottom: 16, marginTop: -8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap' }}>− ส่วนลด</span>
+                <input type="number" step="0.01" min="0" value={itemsModal.disc.val} placeholder="0"
+                  onChange={e => { const v = e.target.value; setItemsModal(m => m && m.disc ? { ...m, disc: { ...m.disc, val: v } } : m) }}
+                  style={{ width: 110, border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box', textAlign: 'right' }} />
+                <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>บาท</span>
+                <span style={{ fontSize: 11, color: 'var(--ink-4)', marginLeft: 'auto' }}>หักออกจากยอดทั้งหมดแล้ว</span>
+              </div>
+            )}
 
             {itemsModal.instId && ph.trigger()}
 
@@ -6151,6 +6183,8 @@ ${body}
                 const fee = itemsModal.fee
                 const feePatch = !isClaim && fee && fee.val.trim() !== fee.orig
                   ? { [fee.key]: fee.val.trim() === '' ? null : Number(fee.val) } : {}
+                const disc = itemsModal.disc
+                if (!isClaim && disc && disc.val.trim() !== disc.orig) feePatch.discount = disc.val.trim() === '' ? null : Number(disc.val)
                 const updates = {
                   items: newItems,
                   updated_at: now,

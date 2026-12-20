@@ -89,6 +89,7 @@ type OrderMeta = {
   items: RawItem[] | null
   price: number | null
   install_fee?: number | null   // ค่าติดตั้ง (รวมอยู่ใน price แล้ว) — มีเมื่อรัน sql/add_order_fees.sql
+  discount?: number | null      // ส่วนลด (price หักแล้ว) — sql/add_order_discount.sql
   payment_status: string | null
   paid_amount: number | null
   deposit: number | null
@@ -412,7 +413,7 @@ export default function InstallationsPage() {
   const cf = useColumnFilters(filterDefs)
   // popup แก้รายการสินค้า (แบบเดียวกับหมวดออเดอร์) — บันทึกกลับไปที่ order_entries ต้นทาง
   // fee = แถว "+ ค่าติดตั้ง" ท้ายรายการ (ช่อง install_fee ของออเดอร์ต้นทาง) — orig ไว้เทียบว่าแก้ไหม
-  const [itemsModal, setItemsModal] = useState<{ orderId: string; items: RawItem[]; instId: string; fee?: { val: string; orig: string }; inline?: boolean } | null>(null)
+  const [itemsModal, setItemsModal] = useState<{ orderId: string; items: RawItem[]; instId: string; fee?: { val: string; orig: string }; disc?: { val: string; orig: string }; inline?: boolean } | null>(null)
   // คำแนะนำในช่องรายการสินค้า = คำที่เคยลงในออเดอร์ที่โหลดอยู่ (ไม่ดึงฐานเพิ่ม)
   const itemSuggest = useMemo(() => buildItemSuggestions(Object.values(orderItems)), [orderItems])
   const [itemsPasteText, setItemsPasteText] = useState('')
@@ -469,7 +470,10 @@ export default function InstallationsPage() {
     const orderIds = rows.map(r => r.source_order_id).filter((v): v is string => !!v)
     if (orderIds.length) {
       // ทีละก้อน (lib/fetchByIds.ts) — เดิมขอ id ทุกใบในคำขอเดียว งานสะสมเยอะแล้ว URL ยาวเกิน คำขอพังเงียบ
-      const withFee = await fetchByIds<OrderMeta>(orderIds, ids => supabase.from('order_entries')
+      // ยังไม่รัน sql/add_order_discount.sql → ดึงแบบไม่มีส่วนลด
+      let withFee = await fetchByIds<OrderMeta>(orderIds, ids => supabase.from('order_entries')
+        .select(`${ORDER_META_COLS}, install_fee, discount`).in('id', ids))
+      if (withFee.error) withFee = await fetchByIds<OrderMeta>(orderIds, ids => supabase.from('order_entries')
         .select(`${ORDER_META_COLS}, install_fee`).in('id', ids))
       // ยังไม่ได้รัน sql/add_order_fees.sql (ไม่มีคอลัมน์ install_fee) → ดึงแบบเดิม
       const oes: unknown[] | null = withFee.error
@@ -630,7 +634,8 @@ export default function InstallationsPage() {
       if (m?.inline) return m
       const oid = modal.data.source_order_id || ''
       const fee = oid && orderMeta[oid]?.install_fee != null ? String(orderMeta[oid].install_fee) : ''
-      return { orderId: oid, instId: String(modal.data.id ?? ''), items: oid ? withAutoHooks(orderItems[oid] ?? []) : [], fee: { val: fee, orig: fee }, inline: true }
+      const dc = oid && orderMeta[oid]?.discount != null ? String(orderMeta[oid].discount) : ''
+      return { orderId: oid, instId: String(modal.data.id ?? ''), items: oid ? withAutoHooks(orderItems[oid] ?? []) : [], fee: { val: fee, orig: fee }, disc: { val: dc, orig: dc }, inline: true }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [modalOpen, modalWorkType, modalInstId])
@@ -767,7 +772,8 @@ export default function InstallationsPage() {
     const oe = orderMeta[orderId]
     const fee = oe?.install_fee != null ? String(oe.install_fee) : ''
     ph.begin(ins.photos, ins.id)
-    setItemsModal({ orderId, items: withAutoHooks(orderItems[orderId] ?? []), instId: ins.id, fee: { val: fee, orig: fee } })
+    const dc = oe?.discount != null ? String(oe.discount) : ''
+    setItemsModal({ orderId, items: withAutoHooks(orderItems[orderId] ?? []), instId: ins.id, fee: { val: fee, orig: fee }, disc: { val: dc, orig: dc } })
     setItemsPasteText('')
     setItemsError('')
   }
@@ -835,10 +841,12 @@ export default function InstallationsPage() {
     }
     // ค่าติดตั้ง — ส่งเฉพาะตอนแก้ (ยังไม่รัน sql/add_order_fees.sql ก็บันทึกรายการได้ปกติ)
     const fee = itemsModal.fee
-    const feePatch = fee && fee.val.trim() !== fee.orig ? { install_fee: fee.val.trim() === '' ? null : Number(fee.val) } : {}
+    const feePatch: { install_fee?: number | null; discount?: number | null } = fee && fee.val.trim() !== fee.orig ? { install_fee: fee.val.trim() === '' ? null : Number(fee.val) } : {}
+    const disc = itemsModal.disc
+    if (disc && disc.val.trim() !== disc.orig) feePatch.discount = disc.val.trim() === '' ? null : Number(disc.val)
     const { error: err } = await oeUpdate({ items: newItems, updated_at: now, ...outUpdates, ...feePatch }).eq('id', orderId)
     if (err) { setError(`บันทึกรายการไม่สำเร็จ: ${err.message}`); return false }
-    if ('install_fee' in feePatch) setOrderMeta(prev => prev[orderId] ? { ...prev, [orderId]: { ...prev[orderId], install_fee: feePatch.install_fee } } : prev)
+    if (Object.keys(feePatch).length) setOrderMeta(prev => prev[orderId] ? { ...prev, [orderId]: { ...prev[orderId], ...feePatch } } : prev)
     // รูปหน้างานผูกกับแถวงานติดตั้ง (ตาราง installations) ไม่ใช่ตัวออเดอร์ — บันทึกพร้อมกันตอนกดบันทึกรายการ
     // (ช่องรายการในกล่องเพิ่ม/แก้ไข — รูปบันทึกไปกับ save() แล้ว)
     if (!itemsModal.inline) {
@@ -1530,6 +1538,17 @@ export default function InstallationsPage() {
                   style={{ width: 110, border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box', textAlign: 'right' }} />
                 <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>บาท</span>
                 <span style={{ fontSize: 11, color: 'var(--ink-4)', marginLeft: 'auto' }}>รวมอยู่ในยอดทั้งหมด</span>
+              </div>
+            )}
+            {/* − ส่วนลด — ยอดทั้งหมดหักแล้ว (sql/add_order_discount.sql) */}
+            {itemsModal.disc && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px dashed var(--border-2)', borderRadius: 8, padding: '8px 12px', background: 'var(--cream-2)', marginBottom: 16, marginTop: -8 }}>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap' }}>− ส่วนลด</span>
+                <input type="number" step="0.01" min="0" value={itemsModal.disc.val} placeholder="0"
+                  onChange={e => { const v = e.target.value; setItemsModal(m => m && m.disc ? { ...m, disc: { ...m.disc, val: v } } : m) }}
+                  style={{ width: 110, border: '1px solid var(--border)', borderRadius: 6, padding: '6px 10px', fontSize: 13, outline: 'none', boxSizing: 'border-box', textAlign: 'right' }} />
+                <span style={{ fontSize: 12, color: 'var(--ink-3)' }}>บาท</span>
+                <span style={{ fontSize: 11, color: 'var(--ink-4)', marginLeft: 'auto' }}>หักออกจากยอดทั้งหมดแล้ว</span>
               </div>
             )}
           </>
