@@ -229,8 +229,10 @@ async function collect(tab, urls, waitMs) {
     if (sawLogin && !buffer.size) loginHit = true
     sawLogin = false
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
-    if (/seller\.shopee\.co\.th.*type=toship/.test(url)) {
-      for (let p = 0; p < 15; p++) {
+    // ‼️ 20ธ.ค.69 "สำเร็จ"/"ทั้งหมด" เดิมอ่านแค่หน้าแรก (~1 วัน) → ใบที่ส่งถึง/ยกเลิกช้ากว่านั้นค้าง "รอดำเนินการ" ใน ERP → อ่าน 10 หน้า (~10 วัน)
+    const shPages = /seller\.shopee\.co\.th.*type=toship/.test(url) ? 15 : /seller\.shopee\.co\.th.*type=(completed|all)\b/.test(url) ? 10 : 0
+    if (shPages) {
+      for (let p = 0; p < shPages; p++) {
         const r = await chrome.tabs.sendMessage(tab.id, { type: 'next-page' }).catch(() => null)
         if (!r || !r.ok) break
         await sleep(5000)
