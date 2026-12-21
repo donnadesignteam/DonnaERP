@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import * as XLSX from 'xlsx'
 import { supabase } from '@/lib/supabase'
+import { sendBotTelegram, BOT_SILENT_MIN } from '@/lib/botTelegram'
 import { syncWorkStatus } from '@/lib/workStatusSync'
 import { markPOReceivedForOrders } from '@/lib/outsourceSync'
 
@@ -166,6 +167,10 @@ export async function POST(req: NextRequest) {
   // สัญญาณ "ยังทำงานอยู่" จากบอทเครื่องร้าน (ทุกจบรอบ) → ตาราง bot_heartbeat (sql/bot_heartbeat.sql) ให้ donna-shift เช็ก
   if (body?.heartbeat) {
     const h = body.heartbeat
+    // เคยเงียบเกินเกณฑ์ (ตัวเฝ้า /api/bot-watchdog แจ้งไปแล้ว) → แจ้งว่ากลับมาแล้ว
+    const { data: prev } = await supabase.from('bot_heartbeat').select('at').eq('bot', String(h.bot || 'shopee-sync').slice(0, 40)).maybeSingle()
+    const gap = prev?.at ? (Date.now() - new Date(prev.at).getTime()) / 60000 : 0
+    if (gap >= BOT_SILENT_MIN) await sendBotTelegram(`✅ บอทเครื่องร้านกลับมาทำงานแล้ว (หยุดไป ${gap >= 120 ? (gap / 60).toFixed(1) + ' ชม.' : Math.round(gap) + ' นาที'})`)
     const { error } = await supabase.from('bot_heartbeat').upsert({
       bot: String(h.bot || 'shopee-sync').slice(0, 40), at: new Date().toISOString(),
       version: String(h.version || '').slice(0, 20), ok: h.ok !== false, msg: String(h.msg || '').slice(0, 500),

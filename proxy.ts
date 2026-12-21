@@ -33,6 +33,9 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next()
   }
 
+  // ตัวเฝ้าบอทเครื่องร้าน (Supabase pg_cron เรียกทุก 10 นาที) — อ่านอย่างเดียว ไม่ต้องใช้กุญแจ
+  if (pathname === '/api/bot-watchdog') return NextResponse.next()
+
   // บอทดึงออเดอร์ Shopee (extension/shopee-sync บนคอมร้าน) — กุญแจ x-sync-key = env SHOPEE_SYNC_KEY · เปิดเฉพาะ /api/shopee-sync + /api/flow-sync (บอทดึง FlowAccount) + /api/bot-alert (แจ้งเตือน Telegram)
   const syncKey = process.env.SHOPEE_SYNC_KEY
   if (syncKey && syncKey.length >= 16 && (pathname === '/api/shopee-sync' || pathname === '/api/flow-sync' || pathname === '/api/bot-alert') && request.headers.get('x-sync-key') === syncKey) {
