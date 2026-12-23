@@ -230,9 +230,10 @@ async function collect(tab, urls, waitMs) {
     sawLogin = false
     // Shopee "ที่ต้องจัดส่ง" อ่านครบทุกหน้า (หน้าละ 40)
     // ‼️ 20ธ.ค.69 "สำเร็จ"/"ทั้งหมด" เดิมอ่านแค่หน้าแรก (~1 วัน) → ใบที่ส่งถึง/ยกเลิกช้ากว่านั้นค้าง "รอดำเนินการ" ใน ERP → อ่าน 10 หน้า (~10 วัน)
-    const shPages = /seller\.shopee\.co\.th.*type=toship/.test(url) ? 15 : /seller\.shopee\.co\.th.*type=(completed|all)\b/.test(url) ? 10 : 0
-    if (shPages) {
-      for (let p = 0; p < shPages; p++) {
+    // ‼️ 24ธ.ค.69 TikTok "ยกเลิก"/"สำเร็จ" เดิมเห็นแค่ 20 ใบล่าสุด (เรียงตามวันสั่ง) → ใบเก่าที่เพิ่งโดนยกเลิกอัตโนมัติตกไป 4 ใบ → อ่านหลายหน้า (หน้าละ 20)
+    const pages = /seller-th\.tiktok\.com.*tab=cancellation/.test(url) ? 10 : /seller-th\.tiktok\.com.*tab=completed/.test(url) ? 5 : /seller\.shopee\.co\.th.*type=toship/.test(url) ? 15 : /seller\.shopee\.co\.th.*type=(completed|all)\b/.test(url) ? 10 : 0
+    if (pages) {
+      for (let p = 0; p < pages; p++) {
         const r = await chrome.tabs.sendMessage(tab.id, { type: 'next-page' }).catch(() => null)
         if (!r || !r.ok) break
         await sleep(5000)

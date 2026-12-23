@@ -378,6 +378,18 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     if (ok) b.click()
     reply({ ok })
   }
+  // TikTok: ปุ่มหน้าถัดไปกดไม่ได้ชั่วคราวระหว่างโหลด → รอสูงสุด 8 วิ (ยังกดไม่ได้ = หน้าสุดท้าย)
+  if (m && m.type === 'next-page' && IS_TT) {
+    (async () => {
+      for (let i = 0; i < 8; i++) {
+        const b = document.querySelector('[class*=pagination-item-next]')
+        if (b && !/disabled/.test(b.className) && b.getAttribute('aria-disabled') !== 'true') { b.click(); return reply({ ok: true }) }
+        await sleep(1000)
+      }
+      reply({ ok: false })
+    })()
+    return true
+  }
   if (m && m.type === 'tt-reveal' && IS_TT) { ttReveal(m.nos || []).then(names => reply({ names })); return true }
 })
 window.addEventListener('message', (e) => {
