@@ -19,7 +19,7 @@ import { activeInsOf, type ApCancelLog } from '@/lib/apCancel'
 import { readStaffSession } from '@/lib/staffSession'
 import { buildCustomerBook } from '@/lib/customerBook'
 import CustomerPickStep from '@/components/CustomerPickStep'
-import { TECH_OPTIONS } from '@/lib/techs'
+import { TECH_OPTIONS, techClass, techColor } from '@/lib/techs'
 import { OUTSIDE_PLATFORMS, PLATFORM_NAMES, PROD_STATUSES, INSTALL_STATUSES, PROD_STATUS_COLOR, matchQuickTab, inProduced, inferPlatform, effectiveDueDate, cmpDaysSort, cmpDeadlineSort, cmpColor, sameDay, type QuickTab } from '@/lib/orderTabs'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { effShipping } from '@/lib/shipping'
@@ -2650,12 +2650,12 @@ export default function OrderWorkspace({ scope = 'orders' }: { scope?: 'orders' 
 
   // ช่องเลือกในแถวตาราง (แอดมิน / ช่าง / ลงออเดอร์) — ใช้ CreamSelect ให้เมนูคลี่ลงแบบมีอนิเมชั่นและเป็นโทนครีม
   const rowSelect = (value: string, opts: string[], onPick: (v: string) => void,
-    o: { maxWidth?: number; title?: string; blank?: boolean; dim?: boolean; bold?: boolean } = {}) => (
-    <CreamSelect value={value} onChange={onPick} className="cs-inline" title={o.title} menuMinWidth={140}
+    o: { maxWidth?: number; title?: string; blank?: boolean; dim?: boolean; bold?: boolean; tech?: boolean } = {}) => (
+    <CreamSelect value={value} onChange={onPick} className={`cs-inline${o.tech ? techClass(value) : ''}`} title={o.title} menuMinWidth={140}
       style={{ border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', outline: 'none',
         color: o.dim ? 'var(--ink-4)' : 'var(--ink)', fontWeight: o.bold ? 600 : 400, padding: 0, maxWidth: o.maxWidth,
         display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit' }}
-      options={[...(o.blank ? [{ value: '', label: '—' }] : []), ...Array.from(new Set([...opts, value].filter(Boolean))).map(x => ({ value: x, label: x }))]}
+      options={[...(o.blank ? [{ value: '', label: '—' }] : []), ...Array.from(new Set([...opts, value].filter(Boolean))).map(x => ({ value: x, label: x, color: o.tech ? techColor(x) : undefined }))]}
       renderValue={c => (<>
         <span className="cs-value" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{c?.label ?? '—'}</span>
         <svg className="cs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
@@ -3902,7 +3902,7 @@ ${body}
                     {quickFilter === 'install' && showCol('tech') && (
                     <td className={r.technician ? undefined : 'ow-empty'} style={{ padding: '8px 14px' }}>
                       {rowSelect(r.technician || '', TECHS, v => updateField(r.id, 'technician', v),
-                        { blank: true, maxWidth: 100, dim: !r.technician })}
+                        { blank: true, maxWidth: 140, dim: !r.technician, tech: true })}
                     </td>
                     )}
                     {/* แอดมิน — ช่องเดียวกับงานแพลตฟอร์ม (เลือกเองได้ · ระบบทับให้เมื่อแอดมินหลักแก้เนื้อออเดอร์) */}
@@ -4734,7 +4734,7 @@ ${body}
                     {showCol('tech') && (
                     <td className={r.technician ? undefined : 'ow-empty'} style={{ padding: '8px 14px' }}>
                       {rowSelect(r.technician || '', TECHS, v => updateField(r.id, 'technician', v),
-                        { blank: true, maxWidth: 100, dim: !r.technician })}
+                        { blank: true, maxWidth: 140, dim: !r.technician, tech: true })}
                     </td>
                     )}
                     {showCol('status') && statusCell(r)}

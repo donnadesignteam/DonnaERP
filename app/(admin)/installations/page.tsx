@@ -25,7 +25,7 @@ import { installSerial, matchSerial } from '@/lib/serialNo'
 import { usePrintColumns, PrintColumnPicker, PrintScopePicker, printTableHtml, type PrintCol } from '@/components/PrintColumnPicker'
 import { createOrderForInstall, orderPatchFromInstall, installPatchFromOrder } from '@/lib/installOrderSync'
 import { PROD_STATUS_COLOR, INSTALL_STATUSES, daysRemaining, daysLabel, cmpDaysSort, cmpDeadlineSort } from '@/lib/orderTabs'
-import { TECH_OPTIONS } from '@/lib/techs'
+import { TECH_OPTIONS, techClass, techColor } from '@/lib/techs'
 import { syncWorkStatus } from '@/lib/workStatusSync'
 import ProvinceSelect from '@/components/ProvinceSelect'
 import { formatOrderLines, linesToHtml, openFormPrintWindow, escPrintHtml, type PrintLine, type PrintableOrder } from '@/lib/orderPrint'
@@ -125,16 +125,16 @@ const ORDER_ASSIGNED = ['รออัพเดท', 'แจ้งลงหน้
 const ADMINS = ['กาย', 'แพท', 'หนูนา', 'ติว', 'ยุน', 'ส้ม', 'เก๋', 'ช่างแพ็ค']
 
 // ช่องเลือกในแถวตาราง — CreamSelect เพื่อให้เมนูคลี่ลงมีอนิเมชั่นและเป็นโทนครีมเหมือนทั้งเว็บ
-function RowSelect({ value, opts, onPick, blank, maxWidth, bold, color }: {
+function RowSelect({ value, opts, onPick, blank, maxWidth, bold, color, tech }: {
   value: string; opts: (string | null | undefined)[]; onPick: (v: string) => void
-  blank?: boolean; maxWidth?: number | string; bold?: boolean; color?: string
+  blank?: boolean; maxWidth?: number | string; bold?: boolean; color?: string; tech?: boolean
 }) {
   return (
-    <CreamSelect value={value} onChange={onPick} className="cs-inline" menuMinWidth={150}
+    <CreamSelect value={value} onChange={onPick} className={`cs-inline${tech ? techClass(value) : ''}`} menuMinWidth={150}
       style={{ border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', outline: 'none',
         fontWeight: bold ? 600 : 400, color: color ?? 'var(--ink)', padding: 0, maxWidth,
         display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit' }}
-      options={[...(blank ? [{ value: '', label: '—' }] : []), ...Array.from(new Set([...opts, value].filter(Boolean) as string[])).map(o => ({ value: o, label: o }))]}
+      options={[...(blank ? [{ value: '', label: '—' }] : []), ...Array.from(new Set([...opts, value].filter(Boolean) as string[])).map(o => ({ value: o, label: o, color: tech ? techColor(o) : undefined }))]}
       renderValue={o => (<>
         <span className="cs-value" style={{ color: 'inherit', overflow: 'hidden', textOverflow: 'ellipsis' }}>{o?.label ?? '—'}</span>
         <svg className="cs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>
@@ -218,7 +218,7 @@ const COL_ALIGN: Record<string, 'left' | 'right' | 'center'> = {
 // ความกว้างคงที่ของคอลัมน์ที่เป็นข้อความยาว — ข้อความยาวแค่ไหนคอลัมน์ก็ไม่ยืด (ตัดท้ายด้วย … เอาเมาส์ชี้ดูเต็ม)
 const COL_W: Record<string, number> = {
   customer: 150, items: 200, assigned: 100, admin: 90, outsource: 140,
-  province: 90, tech: 90, address: 170, phone: 110, notes: 190,
+  province: 90, tech: 100, address: 170, phone: 110, notes: 190,
 }
 // คอลัมน์ที่ตัดบรรทัดเดียว (คอลัมน์รายการเป็นหลายบรรทัด จัดการความกว้างในตัวเอง)
 const CLIP_ONE_LINE = (id: string) => id !== 'items' && COL_W[id] != null
@@ -1972,7 +1972,7 @@ export default function InstallationsPage() {
                   ),
                   tech: oid ? (
                     <RowSelect value={oe?.technician || ''} opts={TECH_OPTIONS} onPick={v => saveOrder(oid, { technician: v || null }, 'แก้ช่างเย็บ ' + (oe?.customer_name || ''))}
-                      blank maxWidth="100%" color={oe?.technician ? 'var(--ink)' : 'var(--ink-4)'} />
+                      blank tech maxWidth="100%" color={oe?.technician ? 'var(--ink)' : 'var(--ink-4)'} />
                   ) : noOrder,
                   address: oid ? (
                     isOe('address') ? (

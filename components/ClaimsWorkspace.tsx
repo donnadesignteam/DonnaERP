@@ -24,7 +24,7 @@ import { itemBlockLines, railSplit, railLayers, railKind, railIssues, normalizeR
 import { NO_FAULT, FAULT_BY_TECHS, splitFaultBy, joinFaultBy } from '@/lib/claimFault'
 import { takeSerialNumber } from '@/lib/serialCounter'
 import { railLink } from '@/lib/rail'
-import { TECH_OPTIONS } from '@/lib/techs'
+import { TECH_OPTIONS, techClass, techColor } from '@/lib/techs'
 import { detectCarrier, CARRIER_OPTIONS } from '@/lib/carriers'
 import { TH_MONTHS } from '@/lib/shopCalendar'
 import { fetchEmployeeOptions } from '@/lib/staffDb'
@@ -1005,9 +1005,9 @@ ${body}
   // (<select> ของเบราว์เซอร์แต่งเมนูไม่ได้ เมนูจะเป็นสีของระบบปฏิบัติการ)
   const selectInline = (r: Claim, field: keyof Claim, options: string[]) => (
     <CreamSelect value={String(r[field] ?? '')} onChange={v => saveCell(r.id, field, v)}
-      className="cs-inline" menuMinWidth={150}
+      className={`cs-inline${field === 'technician' ? techClass(r.technician) : ''}`} menuMinWidth={150}
       style={{ border: 'none', background: 'transparent', fontSize: 12, cursor: 'pointer', outline: 'none', padding: 0, color: r[field] ? 'var(--ink)' : 'var(--ink-4)', maxWidth: 140, display: 'inline-flex', alignItems: 'center', gap: 4, fontFamily: 'inherit' }}
-      options={[{ value: '', label: '—' }, ...Array.from(new Set([...options, String(r[field] ?? '')].filter(Boolean))).map(o => ({ value: o, label: o }))]}
+      options={[{ value: '', label: '—' }, ...Array.from(new Set([...options, String(r[field] ?? '')].filter(Boolean))).map(o => ({ value: o, label: o, color: field === 'technician' ? techColor(o) : undefined }))]}
       renderValue={o => (<>
         <span className="cs-value" style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{o?.label ?? '—'}</span>
         <svg className="cs-chev" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M6 9l6 6 6-6" /></svg>

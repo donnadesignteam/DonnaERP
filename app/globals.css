@@ -42,6 +42,12 @@
   /* ช่องที่ต้องกรอกแต่ยังว่าง (น้ำตาลอ่อนของแบรนด์) */
   --missing-bg:     #F7EDE3;
   --missing-border: #D9B89A;
+  /* สีประจำช่าง (lib/techs.ts) — ตัวหนังสือ / พื้นป้าย */
+  --tech-donna:  #6B3F24;  --tech-donna-bg:  #DFC5AE;
+  --tech-fong:   #7A5682;  --tech-fong-bg:   #EBDFEE;
+  --tech-cnx:    #4D6E48;  --tech-cnx-bg:    #DDEAD8;
+  --tech-bkk:    #426A80;  --tech-bkk-bg:    #D6E5ED;
+  --tech-supply: #6B6058;  --tech-supply-bg: #EAE5DF;
 }
 
 html.dark {
@@ -72,6 +78,11 @@ html.dark {
   --cal-redzone-border: #6B342A;
   --missing-bg:     #2E2016;
   --missing-border: #8A6142;
+  --tech-donna:  #E3B48E;  --tech-donna-bg:  #4A2F1C;
+  --tech-fong:   #D0B2D8;  --tech-fong-bg:   #3D2C42;
+  --tech-cnx:    #AECBA7;  --tech-cnx-bg:    #293A26;
+  --tech-bkk:    #A5C8DB;  --tech-bkk-bg:    #22353F;
+  --tech-supply: #C4B9AE;  --tech-supply-bg: #38312B;
 }
 
 body {
@@ -297,6 +308,15 @@ h1, h2, h3 { font-weight: 700; }
 .cs-inline .cs-chev { opacity: 0.55; }
 .cs-inline:hover .cs-chev, .cs-inline[data-open] .cs-chev { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .cs-inline { transition: none; } }
+/* ป้ายสีประจำช่างในคอลัมน์ช่าง — !important เพราะช่องเลือกในแถวใส่ style ตรงที่ปุ่ม */
+.cs-inline.tech-cell { width: 98px !important; justify-content: center; }   /* ทุกช่าง (รวมช่องว่าง) กว้างเท่ากัน */
+.cs-inline.tech-tag { border-radius: 999px; padding: 4px 8px !important; font-weight: 600 !important; }
+.cs-inline.tech-tag:hover, .cs-inline.tech-tag[data-open] { box-shadow: 0 0 0 2px var(--brand-soft); }
+.cs-inline.tech-donna { color: var(--tech-donna) !important; background-color: var(--tech-donna-bg) !important; }
+.cs-inline.tech-fong { color: var(--tech-fong) !important; background-color: var(--tech-fong-bg) !important; }
+.cs-inline.tech-cnx { color: var(--tech-cnx) !important; background-color: var(--tech-cnx-bg) !important; }
+.cs-inline.tech-bkk { color: var(--tech-bkk) !important; background-color: var(--tech-bkk-bg) !important; }
+.cs-inline.tech-supply { color: var(--tech-supply) !important; background-color: var(--tech-supply-bg) !important; }
 
 /* รายการที่เลื่อนลงมา — ครีม มุมมน เงานุ่ม (ใช้กับ CreamSelect + เมนูลอยเดิมในหน้าออเดอร์ .ow-drop) */
 .cs-menu, .ow-drop {
